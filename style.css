@@ -118,3 +118,11 @@ input:focus { outline: 2px solid var(--ink); outline-offset: -1px; }
   .save-status { display: none; }
   .card { padding: 24px; }
 }
+
+.test-list { margin: 18px 0 0; border-top: 1px solid var(--line); }
+.test-item { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 16px 0; border-bottom: 1px solid var(--line); }
+.ti-name { font-weight: 600; font-size: 16px; }
+.small { font-size: 13px; }
+.pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; background: var(--soft); }
+.pill.in_progress { background: #fff3d6; color: #8a5300; }
+.pill.submitted { background: #e3f3e8; color: var(--ok); }

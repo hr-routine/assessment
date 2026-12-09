@@ -13,6 +13,9 @@
     SESSION_EXPIRED: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.',
     ALREADY_SUBMITTED: 'Bài đã được nộp.',
     NOT_STARTED: 'Bài test chưa bắt đầu.',
+    ACCOUNT_DISABLED: 'Tài khoản đã bị vô hiệu hoá. Vui lòng liên hệ bộ phận tuyển dụng.',
+    FORBIDDEN_TEST: 'Bạn không được cấp bài test này.',
+    FORBIDDEN_QUESTION: 'Câu hỏi không thuộc bài test.',
     FILE_TYPE_NOT_ALLOWED: 'Định dạng file không được phép.',
     FILE_TOO_LARGE: 'File vượt dung lượng cho phép.',
     TOO_MANY_FILES: 'Đã đủ số file cho phép ở câu này.',
@@ -24,7 +27,7 @@
   const errText = (code) => ERR[code] || ('Có lỗi xảy ra (' + code + ').');
 
   const S = {
-    token: null, data: null, current: 0, offset: 0, timerId: null, warned: false,
+    token: null, testId: null, data: null, current: 0, offset: 0, timerId: null, warned: false,
     answers: {},      // qid -> {answer, attachments}
     editors: {},      // qid -> {kind, get(), el}
     pending: {},      // qid -> timeout id
@@ -45,12 +48,12 @@
       res = await fetch(CFG.API_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },   // tránh CORS preflight với Apps Script
-        body: JSON.stringify(Object.assign({ action: action, token: S.token }, payload || {}))
+        body: JSON.stringify(Object.assign({ action: action, token: S.token, test_id: S.testId }, payload || {}))
       });
     } catch (e) { return { ok: false, error: 'NETWORK' }; }
     let j;
     try { j = await res.json(); } catch (e) { return { ok: false, error: 'SERVER_ERROR' }; }
-    if (!j.ok && (j.error === 'SESSION_EXPIRED' || j.error === 'ACCOUNT_LOCKED') && action !== 'login') {
+    if (!j.ok && ['SESSION_EXPIRED', 'ACCOUNT_LOCKED', 'ACCOUNT_DISABLED'].indexOf(j.error) >= 0 && action !== 'login') {
       resetSession(errText(j.error));
     }
     return j;
@@ -125,37 +128,65 @@
     }
     $('#login-pass').value = '';
     S.token = r.token; store.set('rt_token', r.token);
-    loadTest();
+    loadList();
   });
 
   document.addEventListener('click', async e => {
-    const a = e.target.closest('[data-action="logout"]');
-    if (!a) return;
+    if (e.target.closest('[data-action="back"]')) { clearInterval(S.timerId); S.testId = null; return loadList(); }
+    if (!e.target.closest('[data-action="logout"]')) return;
+    await flushAll();
     await api('logout');
     resetSession();
   });
 
   function resetSession(msg) {
-    S.token = null; S.data = null; store.del('rt_token');
+    S.token = null; S.testId = null; S.data = null; store.del('rt_token');
     clearInterval(S.timerId);
     show('login');
     if (msg) $('#login-error').textContent = msg;
   }
 
+  /* ---------------- danh sách bài test trong nhóm ---------------- */
+  const STATUS_LABEL = { NEW: 'Chưa làm', IN_PROGRESS: 'Đang làm', SUBMITTED: 'Đã nộp' };
+  const fmt = iso => iso ? new Date(iso).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' }) : '';
+
+  async function loadList() {
+    S.testId = null;
+    const r = await api('myTests');
+    if (!r.ok) { if (r.error !== 'SESSION_EXPIRED') resetSession(errText(r.error)); return; }
+    $('#list-hello').textContent = 'Xin chào ' + (r.full_name || '');
+    const w = r.window;
+    $('#list-window').textContent = w.state === 'WINDOW_CLOSED' ? 'Đã hết hạn làm bài (' + fmt(w.open_until) + ').'
+      : (w.open_until ? 'Hạn chót bắt đầu và nộp bài: ' + fmt(w.open_until) + '.' : '');
+    const host = $('#test-list');
+    if (!r.tests.length) { host.innerHTML = '<p class="muted">Bạn chưa được cấp bài test nào.</p>'; show('list'); return; }
+    host.innerHTML = r.tests.map(t => {
+      const canStart = t.status === 'IN_PROGRESS' || (t.status === 'NEW' && w.state === 'OPEN');
+      const label = t.status === 'IN_PROGRESS' ? 'Tiếp tục' : t.status === 'SUBMITTED' ? 'Đã nộp' : (w.state === 'OPEN' ? 'Vào bài' : 'Đã đóng');
+      return '<div class="test-item"><div><div class="ti-name">' + esc(t.test_name) + '</div>' +
+        '<div class="muted small">' + esc(t.duration_min) + ' phút · ' + esc(t.question_count) + ' câu · <span class="pill ' + t.status.toLowerCase() + '">' +
+        STATUS_LABEL[t.status] + '</span>' + (t.status === 'SUBMITTED' ? ' lúc ' + fmt(t.submitted_at) : '') +
+        (t.status === 'IN_PROGRESS' ? ' · hạn nộp ' + fmt(t.deadline_at) : '') + '</div></div>' +
+        '<button class="btn ' + (canStart ? 'primary' : 'ghost') + '" data-test="' + esc(t.test_id) + '"' + (canStart ? '' : ' disabled') + '>' + label + '</button></div>';
+    }).join('');
+    host.querySelectorAll('[data-test]').forEach(b => b.onclick = () => { S.testId = b.dataset.test; loadTest(); });
+    show('list');
+  }
+
   /* ---------------- load + intro ---------------- */
   async function loadTest() {
     const r = await api('getTest');
-    if (!r.ok) { if (r.error !== 'SESSION_EXPIRED') resetSession(errText(r.error)); return; }
+    if (!r.ok) { if (r.error !== 'SESSION_EXPIRED') { toast(errText(r.error), 'err'); loadList(); } return; }
     route(r);
   }
 
   function route(r) {
     S.data = r;
     S.offset = new Date(r.server_time).getTime() - Date.now();
-    if (r.status === 'SUBMITTED') return show('done');
-    if (r.status === 'EXPIRED') return resetSession(errText('WINDOW_CLOSED'));
+    if (r.status === 'SUBMITTED') { $('#done-title').textContent = 'Đã nộp: ' + r.test.test_name; return show('done'); }
     if (r.status === 'IN_PROGRESS') return startExam(r);
-    $('#intro-hello').textContent = 'Xin chào ' + (r.candidate.full_name || '');
+    $('#intro-hello').textContent = r.window && r.window.open_until ? 'Hạn chót: ' + fmt(r.window.open_until) : '';
+    $('#start-btn').disabled = r.window && r.window.state !== 'OPEN';
     $('#intro-title').textContent = r.test.test_name;
     $('#intro-duration').textContent = r.test.duration_min + ' phút';
     $('#intro-count').textContent = r.test.question_count + ' câu';
@@ -165,7 +196,9 @@
 
   $('#start-btn').addEventListener('click', async () => {
     const ok = await modal('Bắt đầu làm bài?', '<p>Đồng hồ <b>' + esc(S.data.test.duration_min) +
-      ' phút</b> sẽ bắt đầu chạy ngay và không dừng lại.</p>', 'Bắt đầu', 'Để sau');
+      ' phút</b> sẽ bắt đầu chạy ngay và không dừng lại.</p>' +
+      (S.data.window && S.data.window.open_until ? '<p class="muted">Nếu thời gian còn lại đến hạn chót ít hơn, bài sẽ tự nộp lúc ' + fmt(S.data.window.open_until) + '.</p>' : ''),
+      'Bắt đầu', 'Để sau');
     if (!ok) return;
     const b = $('#start-btn'); b.disabled = true;
     const r = await api('start');
@@ -442,7 +475,9 @@
     $('#submit-btn').disabled = false;
     if (r.ok || r.error === 'ALREADY_SUBMITTED') {
       clearInterval(S.timerId);
-      if (auto) $('#done-msg').textContent = 'Đã hết thời gian, hệ thống đã tự nộp bài của bạn. Cảm ơn bạn đã tham gia.';
+      $('#done-title').textContent = 'Đã nộp: ' + S.data.test.test_name;
+      $('#done-msg').textContent = 'Bài làm đã được ghi nhận. Bạn có thể quay lại danh sách để làm bài test tiếp theo (nếu có).';
+      if (auto) $('#done-msg').textContent = 'Đã hết thời gian, hệ thống đã tự nộp bài này.';
       return show('done');
     }
     toast(errText(r.error), 'err');
@@ -470,5 +505,5 @@
     $('#login-error').textContent = 'Chưa cấu hình API_URL trong config.js.';
   }
   S.token = store.get('rt_token');
-  if (S.token) loadTest(); else show('login');
+  if (S.token) loadList(); else show('login');
 })();

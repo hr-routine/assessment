@@ -1,0 +1,647 @@
+/* Routine – Trang quản trị bài test (GitHub Pages) */
+(function () {
+  'use strict';
+
+  const CFG = window.APP_CONFIG || {};
+  const $ = (s, el) => (el || document).querySelector(s);
+  const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
+  const IMPORT_COLS = ['test_id', 'test_name', 'duration_min', 'instructions', 'question_id', 'order', 'section', 'type',
+    'language', 'title', 'context', 'prompt', 'options', 'answer_key', 'max_score', 'allow_attachment', 'rubric_expected', 'rubric_redflags'];
+
+  const ERR = {
+    INVALID_CREDENTIALS: 'Sai tên đăng nhập hoặc mật khẩu.',
+    ACCOUNT_LOCKED: 'Tài khoản đã bị khoá. Liên hệ quản trị viên hoặc chủ Google Sheet.',
+    ACCOUNT_DISABLED: 'Tài khoản đã bị vô hiệu hoá.',
+    SESSION_EXPIRED: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.',
+    MUST_CHANGE_PASSWORD: 'Bạn cần đổi mật khẩu trước khi tiếp tục.',
+    FORBIDDEN: 'Tài khoản của bạn không có quyền thực hiện thao tác này.',
+    WRONG_PASSWORD: 'Mật khẩu hiện tại không đúng.',
+    WEAK_PASSWORD: 'Mật khẩu chưa đạt yêu cầu.',
+    NOT_FOUND: 'Không tìm thấy dữ liệu.',
+    TEST_IN_USE: 'Có ứng viên đang làm bài test này, chưa import đè được',
+    BAD_INPUT: 'Dữ liệu chưa hợp lệ',
+    NETWORK: 'Không kết nối được máy chủ.',
+    SERVER_ERROR: 'Máy chủ gặp lỗi. Thử lại sau.'
+  };
+  const errText = r => (ERR[r.error] || ('Lỗi: ' + r.error)) + (r.detail ? ': ' + r.detail : '');
+
+  const A = { token: null, me: null, groups: [], tests: [], candidates: [], importRows: null };
+
+  const store = {
+    get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } },
+    set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} },
+    del(k) { try { sessionStorage.removeItem(k); } catch (e) {} }
+  };
+
+  /* ------------------------------ helpers ------------------------------ */
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const inline = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>');
+  function md(text) {
+    const lines = String(text == null ? '' : text).replace(/\r/g, '').split('\n');
+    let html = '', i = 0;
+    const isRow = l => /^\s*\|.*\|\s*$/.test(l), isLi = l => /^\s*[-•]\s+/.test(l);
+    while (i < lines.length) {
+      if (isRow(lines[i])) {
+        const rows = []; while (i < lines.length && isRow(lines[i])) rows.push(lines[i++]);
+        const cells = r => r.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+        html += '<div class="tbl"><table>' + rows.filter(r => !/^\s*\|[\s\-:|]+\|\s*$/.test(r)).map((r, k) =>
+          '<tr>' + cells(r).map(c => (k === 0 ? '<th>' : '<td>') + inline(c) + (k === 0 ? '</th>' : '</td>')).join('') + '</tr>').join('') + '</table></div>';
+      } else if (isLi(lines[i])) {
+        let items = ''; while (i < lines.length && isLi(lines[i])) items += '<li>' + inline(lines[i++].replace(/^\s*[-•]\s+/, '')) + '</li>';
+        html += '<ul>' + items + '</ul>';
+      } else if (!lines[i].trim()) i++;
+      else {
+        const p = []; while (i < lines.length && lines[i].trim() && !isRow(lines[i]) && !isLi(lines[i])) p.push(inline(lines[i++]));
+        html += '<p>' + p.join('<br>') + '</p>';
+      }
+    }
+    return html;
+  }
+  const fmt = iso => iso ? new Date(iso).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' }) : '—';
+  const toLocalInput = iso => { if (!iso) return ''; const d = new Date(iso); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
+  const fromLocalInput = v => v ? new Date(v).toISOString() : '';
+  const isAdmin = () => A.me && A.me.role === 'ADMIN';
+  const STATUS = { NEW: 'Chưa làm', IN_PROGRESS: 'Đang làm', SUBMITTED: 'Đã nộp', ACTIVE: 'Hoạt động', LOCKED: 'Bị khoá', DISABLED: 'Vô hiệu' };
+  const pill = st => '<span class="pill ' + esc(String(st).toLowerCase()) + '">' + esc(STATUS[st] || st) + '</span>';
+  const candidateUrl = () => location.href.replace(/admin\.html.*$/, '').replace(/#.*$/, '');
+
+  function toast(msg, kind) {
+    const t = $('#toast'); t.textContent = msg; t.className = 'toast ' + (kind || '');
+    clearTimeout(t._h); t._h = setTimeout(() => t.classList.add('hidden'), 4000);
+  }
+
+  /** Hộp thoại chung. buttons: [{label, kind, value}] → Promise trả value (null nếu đóng). */
+  function modal(title, bodyHtml, buttons, size) {
+    return new Promise(resolve => {
+      $('#modal-box').className = 'modal-box ' + (size || '');
+      $('#modal-title').textContent = title;
+      $('#modal-body').innerHTML = bodyHtml;
+      const act = $('#modal-actions'); act.innerHTML = '';
+      const done = v => { $('#modal').classList.add('hidden'); document.removeEventListener('keydown', onKey); resolve(v); };
+      const onKey = e => { if (e.key === 'Escape') done(null); };
+      document.addEventListener('keydown', onKey);
+      (buttons || [{ label: 'Đóng', value: null }]).forEach(b => {
+        const el = document.createElement('button');
+        el.className = 'btn ' + (b.kind || 'ghost'); el.textContent = b.label; el.type = 'button';
+        el.onclick = async () => {
+          if (b.onClick) { el.disabled = true; const keep = await b.onClick(); el.disabled = false; if (keep === false) return; }
+          done(b.value === undefined ? true : b.value);
+        };
+        act.appendChild(el);
+      });
+      $('#modal').classList.remove('hidden');
+      const first = $('#modal-body input, #modal-body select, #modal-body textarea'); if (first) first.focus();
+    });
+  }
+  const confirmBox = (title, html, okLabel, danger) => modal(title, html, [{ label: 'Huỷ', value: false }, { label: okLabel || 'Đồng ý', kind: danger ? 'primary danger' : 'primary', value: true }]);
+
+  function showCredentials(title, username, password, extra) {
+    const msg = 'Link làm bài: ' + candidateUrl() + '\nTên đăng nhập: ' + username + '\nMật khẩu: ' + password + (extra ? '\n' + extra : '');
+    return modal(title, '<p>Mật khẩu chỉ hiện <b>1 lần</b> và không lưu ở dạng đọc được. Hãy copy và gửi riêng.</p>' +
+      '<div class="cred" id="cred-text">' + esc(msg) + '</div>',
+    [{ label: 'Copy nội dung', kind: 'ghost', onClick: async () => { try { await navigator.clipboard.writeText(msg); toast('Đã copy', 'ok'); } catch (e) { toast('Không copy được, hãy bôi đen và copy thủ công.', 'err'); } return false; } },
+      { label: 'Đã lưu, đóng', kind: 'primary', value: true }], 'md');
+  }
+
+  /* ------------------------------ API ------------------------------ */
+  async function api(action, payload) {
+    let res;
+    try {
+      res = await fetch(CFG.API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(Object.assign({ action: action, token: A.token }, payload || {})) });
+    } catch (e) { return { ok: false, error: 'NETWORK' }; }
+    let j; try { j = await res.json(); } catch (e) { return { ok: false, error: 'SERVER_ERROR' }; }
+    if (!j.ok && ['SESSION_EXPIRED', 'ACCOUNT_LOCKED'].indexOf(j.error) >= 0 && action !== 'adminLogin') { logout(errText(j)); }
+    if (!j.ok && j.error === 'MUST_CHANGE_PASSWORD') showView('changepw');
+    return j;
+  }
+  async function call(action, payload) {
+    const r = await api(action, payload);
+    if (!r.ok && ['SESSION_EXPIRED', 'ACCOUNT_LOCKED', 'MUST_CHANGE_PASSWORD'].indexOf(r.error) < 0) toast(errText(r), 'err');
+    return r;
+  }
+
+  /* ------------------------------ auth ------------------------------ */
+  function showView(id) {
+    $$('.view').forEach(v => v.classList.add('hidden'));
+    $('#view-' + id).classList.remove('hidden');
+  }
+
+  $('#login-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const b = $('#login-btn'); b.disabled = true; $('#login-error').textContent = '';
+    const r = await api('adminLogin', { username: $('#login-user').value.trim(), password: $('#login-pass').value });
+    b.disabled = false;
+    if (!r.ok) { $('#login-error').textContent = errText(r) + (r.remaining != null && r.error === 'INVALID_CREDENTIALS' ? ' Còn ' + r.remaining + ' lần thử.' : ''); return; }
+    $('#login-pass').value = '';
+    A.token = r.token; A.me = r.me; store.set('rt_admin_token', r.token);
+    afterAuth();
+  });
+
+  function afterAuth() {
+    if (A.me.must_change_pw) { showView('changepw'); return; }
+    $('#me-label').textContent = A.me.full_name + ' · ' + (A.me.role === 'ADMIN' ? 'Quản trị viên' : 'Người chấm');
+    $$('[data-role]').forEach(el => el.classList.toggle('hidden', el.dataset.role !== A.me.role));
+    showView('shell');
+    route();
+  }
+
+  function pwPolicy(pw) {
+    if (pw.length < 10) return 'Mật khẩu tối thiểu 10 ký tự.';
+    if (!/[A-Za-z]/.test(pw) || !/[0-9]/.test(pw)) return 'Mật khẩu phải có cả chữ và số.';
+    return null;
+  }
+
+  async function changePassword(oldPw, newPw, newPw2) {
+    if (newPw !== newPw2) return 'Hai lần nhập mật khẩu mới không khớp.';
+    const p = pwPolicy(newPw); if (p) return p;
+    const r = await api('adminChangePassword', { old_password: oldPw, new_password: newPw });
+    if (!r.ok) return errText(r);
+    A.me = r.me; return null;
+  }
+
+  $('#changepw-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const msg = await changePassword($('#cp-old').value, $('#cp-new').value, $('#cp-new2').value);
+    if (msg) { $('#cp-error').textContent = msg; return; }
+    $('#changepw-form').reset(); $('#cp-error').textContent = '';
+    toast('Đã đổi mật khẩu', 'ok'); afterAuth();
+  });
+
+  $('#btn-changepw').onclick = () => modal('Đổi mật khẩu',
+    '<label>Mật khẩu hiện tại<input id="m-old" type="password"></label><label>Mật khẩu mới<input id="m-new" type="password"></label>' +
+    '<label>Nhập lại mật khẩu mới<input id="m-new2" type="password"></label><div class="error" id="m-err"></div>',
+    [{ label: 'Huỷ', value: null }, { label: 'Lưu', kind: 'primary', onClick: async () => {
+      const m = await changePassword($('#m-old').value, $('#m-new').value, $('#m-new2').value);
+      if (m) { $('#m-err').textContent = m; return false; } toast('Đã đổi mật khẩu', 'ok'); } }], 'md');
+
+  document.addEventListener('click', async e => {
+    if (!e.target.closest('[data-action="logout"]')) return;
+    await api('adminLogout'); logout();
+  });
+
+  function logout(msg) {
+    A.token = null; A.me = null; store.del('rt_admin_token');
+    $('#modal').classList.add('hidden');
+    showView('login');
+    $('#login-error').textContent = msg || '';
+  }
+
+  /* ------------------------------ router ------------------------------ */
+  window.addEventListener('hashchange', () => { if (A.me && !A.me.must_change_pw) route(); });
+  function route() {
+    const parts = (location.hash.replace(/^#/, '') || 'dashboard').split('/').map(decodeURIComponent);
+    let page = parts[0];
+    if ((page === 'admins' || page === 'logs') && !isAdmin()) page = 'dashboard';
+    $$('.side a').forEach(a => a.classList.toggle('active', a.dataset.nav === (page === 'grade' ? 'candidates' : page)));
+    const fn = { dashboard: viewDashboard, candidates: viewCandidates, groups: viewGroups, tests: viewTests,
+      admins: viewAdmins, logs: viewLogs, grade: () => viewGrade(parts[1], parts[2]) }[page] || viewDashboard;
+    $('#panel').innerHTML = '<p class="muted">Đang tải…</p>';
+    fn();
+  }
+
+  /* ------------------------------ dashboard ------------------------------ */
+  async function viewDashboard() {
+    const r = await call('adminDashboard'); if (!r.ok) return;
+    const s = r.stats;
+    const stat = (k, v, hl) => '<div class="stat' + (hl ? ' hl' : '') + '"><div class="k">' + k + '</div><div class="v">' + v + '</div></div>';
+    $('#panel').innerHTML = '<div class="panel-head"><h1>Tổng quan</h1></div>' +
+      '<div class="stats">' + stat('Cần chấm', s.to_grade, s.to_grade > 0) + stat('Đang làm bài', s.in_progress) + stat('Đã nộp', s.submitted) +
+      stat('Ứng viên hoạt động', s.active_candidates + '/' + s.candidates) + stat('Tài khoản bị khoá', s.locked_candidates, s.locked_candidates > 0) +
+      stat('Bài test đang mở', s.tests) + stat('Nhóm bài test', s.groups) + '</div>' +
+      '<h2>Bài chờ chấm</h2>' + table(['Ứng viên', 'Bài test', 'Nộp lúc', 'Điểm tự động', ''], r.to_grade.map(x => [
+        esc(x.full_name) + '<div class="sub">' + esc(x.candidate_id) + '</div>', esc(x.test_name), fmt(x.submitted_at),
+        (x.auto_score == null ? 0 : x.auto_score) + ' / ' + (x.max_score == null ? '—' : x.max_score),
+        '<a class="btn xs primary" href="#grade/' + encodeURIComponent(x.candidate_id) + '/' + encodeURIComponent(x.test_id) + '">Chấm bài</a>'])) +
+      '<h2>Đang làm bài</h2>' + table(['Ứng viên', 'Bài test', 'Bắt đầu', 'Hạn nộp', 'Rời tab', ''], r.in_progress.map(x => [
+        esc(x.full_name), esc(x.test_name), fmt(x.started_at), fmt(x.deadline_at), String(x.tab_switch_count || 0),
+        isAdmin() ? '<button class="btn xs" data-extend="' + esc(x.candidate_id) + '|' + esc(x.test_id) + '">Gia hạn</button>' : '']));
+    $$('[data-extend]').forEach(b => b.onclick = () => extendAttempt(...b.dataset.extend.split('|')).then(ok => ok && viewDashboard()));
+  }
+
+  function table(headers, rows, rowClass) {
+    if (!rows.length) return '<div class="tbl-wrap"><div class="empty">Chưa có dữ liệu.</div></div>';
+    return '<div class="tbl-wrap"><table class="data"><thead><tr>' + headers.map(h => '<th>' + h + '</th>').join('') + '</tr></thead><tbody>' +
+      rows.map((r, i) => '<tr' + (rowClass ? ' class="' + (rowClass(i) || '') + '"' : '') + '>' + r.map(c => '<td>' + c + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>';
+  }
+
+  /* ------------------------------ candidates ------------------------------ */
+  async function loadRefs() {
+    const g = await call('adminListGroups'); if (g.ok) { A.groups = g.groups; A.tests = g.tests; }
+  }
+
+  async function viewCandidates() {
+    const [r] = await Promise.all([call('adminListCandidates'), loadRefs()]);
+    if (!r.ok) return;
+    A.candidates = r.candidates;
+    $('#panel').innerHTML = '<div class="panel-head"><h1>Ứng viên</h1>' +
+      (isAdmin() ? '<button class="btn primary" id="btn-new-cand">+ Thêm ứng viên</button>' : '') + '</div>' +
+      '<div class="toolbar" style="margin-bottom:12px"><input id="f-q" placeholder="Tìm tên, username, email…">' +
+      '<select id="f-group"><option value="">Tất cả nhóm</option>' + A.groups.map(g => '<option value="' + esc(g.group_id) + '">' + esc(g.group_name) + '</option>').join('') + '</select>' +
+      '<select id="f-status"><option value="">Mọi trạng thái</option><option value="ACTIVE">Hoạt động</option><option value="LOCKED">Bị khoá</option><option value="DISABLED">Vô hiệu</option><option value="TO_GRADE">Có bài chờ chấm</option></select></div>' +
+      '<div id="cand-table"></div>';
+    ['#f-q', '#f-group', '#f-status'].forEach(s => $(s).addEventListener('input', renderCandTable));
+    if (isAdmin()) $('#btn-new-cand').onclick = () => editCandidate(null);
+    renderCandTable();
+  }
+
+  function renderCandTable() {
+    const q = $('#f-q').value.trim().toLowerCase(), g = $('#f-group').value, st = $('#f-status').value;
+    const list = A.candidates.filter(c =>
+      (!q || [c.full_name, c.username, c.email, c.candidate_id].join(' ').toLowerCase().indexOf(q) >= 0) &&
+      (!g || c.group_id === g) &&
+      (!st || (st === 'TO_GRADE' ? c.attempts.some(a => a.status === 'SUBMITTED' && !a.graded) : c.status === st)));
+    $('#cand-table').innerHTML = table(['Ứng viên', 'Nhóm', 'Khung giờ làm bài', 'Tài khoản', 'Bài test', ''], list.map(c => [
+      '<b>' + esc(c.full_name) + '</b><div class="sub">' + esc(c.candidate_id) + ' · ' + esc(c.username) + (c.email ? ' · ' + esc(c.email) : '') + '</div>',
+      esc(c.group_name || c.group_id),
+      '<div class="small">' + fmt(c.open_from) + '<br>→ ' + fmt(c.open_until) + '</div>',
+      pill(c.status) + (c.failed_logins ? '<div class="sub">sai MK ' + c.failed_logins + ' lần</div>' : ''),
+      c.attempts.map(a => '<button class="chip" data-att="' + esc(c.candidate_id) + '|' + esc(a.test_id) + '">' + esc(a.test_id) + ' ' + pill(a.status) +
+        (a.status === 'SUBMITTED' ? ' <b>' + (a.total_score == null ? 0 : a.total_score) + '/' + (a.max_score == null ? '?' : a.max_score) + '</b>' + (a.graded ? ' ✓' : '') : '') + '</button>').join(''),
+      isAdmin() ? '<div class="actions"><button class="btn xs" data-edit="' + esc(c.candidate_id) + '">Sửa</button>' +
+        '<button class="btn xs" data-pw="' + esc(c.candidate_id) + '">Cấp lại MK</button>' +
+        (c.status === 'DISABLED' || c.status === 'LOCKED'
+          ? '<button class="btn xs" data-status="' + esc(c.candidate_id) + '|ACTIVE">' + (c.status === 'LOCKED' ? 'Mở khoá' : 'Kích hoạt') + '</button>'
+          : '<button class="btn xs danger" data-status="' + esc(c.candidate_id) + '|DISABLED">Vô hiệu</button>') + '</div>' : ''
+    ]));
+    $$('[data-edit]').forEach(b => b.onclick = () => editCandidate(A.candidates.find(c => c.candidate_id === b.dataset.edit)));
+    $$('[data-pw]').forEach(b => b.onclick = () => resetCandidatePw(A.candidates.find(c => c.candidate_id === b.dataset.pw)));
+    $$('[data-status]').forEach(b => b.onclick = () => setCandidateStatus(...b.dataset.status.split('|')));
+    $$('[data-att]').forEach(b => b.onclick = () => attemptMenu(...b.dataset.att.split('|')));
+  }
+
+  async function editCandidate(c) {
+    if (!A.groups.length) { toast('Chưa có nhóm bài test. Hãy tạo nhóm trước.', 'err'); location.hash = '#groups'; return; }
+    const isNew = !c; c = c || {};
+    const body = '<div class="form-grid">' +
+      '<label class="full">Họ tên *<input id="c-name" value="' + esc(c.full_name) + '"></label>' +
+      '<label>Email<input id="c-email" type="email" value="' + esc(c.email) + '"></label>' +
+      '<label>Điện thoại<input id="c-phone" value="' + esc(c.phone) + '"></label>' +
+      '<label>Tên đăng nhập *<input id="c-user" value="' + esc(c.username) + '" placeholder="vd: ba.nguyenvana"></label>' +
+      '<label>Nhóm bài test *<select id="c-group">' + A.groups.filter(g => g.active || g.group_id === c.group_id).map(g =>
+        '<option value="' + esc(g.group_id) + '"' + (g.group_id === c.group_id ? ' selected' : '') + '>' + esc(g.group_name) + ' (' + g.tests.map(t => esc(t.test_id)).join(', ') + ')</option>').join('') + '</select></label>' +
+      '<label>Mở từ<input id="c-from" type="datetime-local" value="' + toLocalInput(c.open_from) + '"></label>' +
+      '<label>Hạn chót (bắt đầu &amp; nộp)<input id="c-until" type="datetime-local" value="' + toLocalInput(c.open_until) + '">' +
+      '<div class="presets"><button type="button" class="btn xs" data-plus="1">+1 ngày</button><button type="button" class="btn xs" data-plus="3">+3 ngày</button><button type="button" class="btn xs" data-plus="7">+7 ngày</button></div></label>' +
+      '<label class="full">Ghi chú nội bộ<textarea class="inp" id="c-notes">' + esc(c.notes) + '</textarea></label></div>' +
+      '<p class="sub">Để trống "Mở từ" = mở ngay. Để trống "Hạn chót" = không giới hạn. Mỗi bài test vẫn tự nộp khi hết thời lượng; nếu hạn chót đến sớm hơn thì nộp theo hạn chót.</p>' +
+      '<div class="error" id="c-err"></div>';
+    const p = modal(isNew ? 'Thêm ứng viên' : 'Sửa ứng viên ' + c.candidate_id, body, [{ label: 'Huỷ', value: null }, {
+      label: isNew ? 'Tạo & cấp mật khẩu' : 'Lưu', kind: 'primary', onClick: async () => {
+        const payload = { candidate_id: c.candidate_id, full_name: $('#c-name').value, email: $('#c-email').value, phone: $('#c-phone').value,
+          username: $('#c-user').value, group_id: $('#c-group').value, open_from: fromLocalInput($('#c-from').value),
+          open_until: fromLocalInput($('#c-until').value), notes: $('#c-notes').value };
+        const r = await api('adminSaveCandidate', { candidate: payload });
+        if (!r.ok) { $('#c-err').textContent = errText(r); return false; }
+        if (r.password) {
+          setTimeout(() => showCredentials('Tài khoản ứng viên', r.username, r.password,
+            payload.open_until ? 'Hạn chót: ' + fmt(payload.open_until) : '').then(viewCandidates), 0);
+        } else { toast('Đã lưu', 'ok'); viewCandidates(); }
+      } }], 'md');
+    $$('[data-plus]').forEach(b => b.onclick = () => {
+      const base = $('#c-from').value ? new Date($('#c-from').value) : new Date();
+      base.setDate(base.getDate() + Number(b.dataset.plus)); base.setHours(23, 59, 0, 0);
+      $('#c-until').value = toLocalInput(base.toISOString());
+    });
+    return p;
+  }
+
+  async function resetCandidatePw(c) {
+    if (!(await confirmBox('Cấp lại mật khẩu?', '<p>Mật khẩu cũ của <b>' + esc(c.full_name) + '</b> sẽ hết hiệu lực. Tài khoản bị khoá sẽ được mở.</p>', 'Cấp lại'))) return;
+    const r = await call('adminResetPassword', { candidate_id: c.candidate_id }); if (!r.ok) return;
+    await showCredentials('Mật khẩu mới', r.username, r.password, c.open_until ? 'Hạn chót: ' + fmt(c.open_until) : '');
+    viewCandidates();
+  }
+
+  async function setCandidateStatus(id, status) {
+    if (status === 'DISABLED' && !(await confirmBox('Vô hiệu hoá tài khoản?', '<p>Ứng viên sẽ bị đăng xuất và không đăng nhập được nữa. Bài đã làm vẫn giữ nguyên.</p>', 'Vô hiệu', true))) return;
+    const r = await call('adminSetCandidateStatus', { candidate_id: id, status: status });
+    if (r.ok) { toast('Đã cập nhật', 'ok'); viewCandidates(); }
+  }
+
+  async function attemptMenu(cid, tid) {
+    const c = A.candidates.find(x => x.candidate_id === cid); const a = c.attempts.find(x => x.test_id === tid);
+    const info = '<p><b>' + esc(c.full_name) + '</b> · ' + esc(a.test_name) + ' · ' + pill(a.status) + '</p>' +
+      (a.status !== 'NEW' ? '<p class="small">Bắt đầu: ' + fmt(a.started_at) + '<br>Hạn nộp: ' + fmt(a.deadline_at) + '<br>Nộp: ' + fmt(a.submitted_at) +
+        '<br>Rời tab: ' + (a.tab_switch_count || 0) + ' lần' + (a.status === 'SUBMITTED' ? '<br>Điểm: ' + (a.total_score || 0) + '/' + a.max_score + (a.graded ? ' (đã chấm)' : ' (chưa chấm xong)') : '') + '</p>' : '<p class="muted">Ứng viên chưa bắt đầu bài này.</p>');
+    const btns = [{ label: 'Đóng', value: null }];
+    if (isAdmin() && a.status !== 'NEW') btns.push({ label: 'Cho làm lại từ đầu', kind: 'ghost danger', value: 'reset' });
+    if (isAdmin() && a.status === 'IN_PROGRESS') btns.push({ label: 'Gia hạn', kind: 'ghost', value: 'extend' });
+    if (a.status !== 'NEW') btns.push({ label: a.status === 'SUBMITTED' ? 'Xem & chấm bài' : 'Xem bài đang làm', kind: 'primary', value: 'grade' });
+    const v = await modal('Lượt làm bài', info, btns, 'md');
+    if (v === 'grade') location.hash = '#grade/' + encodeURIComponent(cid) + '/' + encodeURIComponent(tid);
+    if (v === 'extend' && await extendAttempt(cid, tid)) viewCandidates();
+    if (v === 'reset' && await confirmBox('Cho làm lại từ đầu?', '<p>Toàn bộ câu trả lời, điểm và file đính kèm của lượt này sẽ bị xoá. Không hoàn tác được.</p>', 'Xoá & cho làm lại', true)) {
+      const r = await call('adminResetAttempt', { candidate_id: cid, test_id: tid }); if (r.ok) { toast('Đã xoá lượt làm bài', 'ok'); viewCandidates(); }
+    }
+  }
+
+  async function extendAttempt(cid, tid) {
+    let minutes = null;
+    const v = await modal('Gia hạn thời gian làm bài', '<label>Số phút cộng thêm (1–240)<input id="ext-min" type="number" min="1" max="240" value="15"></label>',
+      [{ label: 'Huỷ', value: null }, { label: 'Gia hạn', kind: 'primary', onClick: () => { minutes = Number($('#ext-min').value); } }], 'md');
+    if (!v) return false;
+    const r = await call('adminExtendAttempt', { candidate_id: cid, test_id: tid, minutes: minutes });
+    if (r.ok) toast('Hạn nộp mới: ' + fmt(r.deadline_at), 'ok');
+    return r.ok;
+  }
+
+  /* ------------------------------ groups ------------------------------ */
+  async function viewGroups() {
+    await loadRefs();
+    $('#panel').innerHTML = '<div class="panel-head"><h1>Nhóm bài test</h1>' + (isAdmin() ? '<button class="btn primary" id="btn-new-group">+ Tạo nhóm</button>' : '') + '</div>' +
+      '<p class="muted small">Ứng viên được gán vào 1 nhóm và chỉ thấy các bài test trong nhóm đó, theo đúng thứ tự.</p>' +
+      table(['Mã nhóm', 'Tên nhóm', 'Bài test (theo thứ tự)', 'Ứng viên', 'Trạng thái', ''], A.groups.map(g => [
+        '<span class="mono">' + esc(g.group_id) + '</span>', esc(g.group_name) + (g.description ? '<div class="sub">' + esc(g.description) + '</div>' : ''),
+        g.tests.map((t, i) => (i + 1) + '. ' + esc(t.test_name) + ' <span class="sub">(' + esc(t.test_id) + ')</span>' + (t.active ? '' : ' <span class="pill bad">bài test đang tắt</span>')).join('<br>'),
+        String(g.candidate_count), g.active ? pill('ACTIVE') : pill('DISABLED'),
+        isAdmin() ? '<button class="btn xs" data-group="' + esc(g.group_id) + '">Sửa</button>' : '']));
+    if (isAdmin()) {
+      $('#btn-new-group').onclick = () => editGroup(null);
+      $$('[data-group]').forEach(b => b.onclick = () => editGroup(A.groups.find(g => g.group_id === b.dataset.group)));
+    }
+  }
+
+  async function editGroup(g) {
+    if (!A.tests.length) { toast('Chưa có bài test. Hãy import bài test trước.', 'err'); location.hash = '#tests'; return; }
+    const isNew = !g; g = g || { test_ids: [], active: true };
+    let sel = g.test_ids.slice();
+    const render = () => {
+      $('#g-list').innerHTML = sel.map((id, i) => { const t = A.tests.find(x => x.test_id === id) || { test_name: id };
+        return '<li><span>' + (i + 1) + '. ' + esc(t.test_name) + ' <span class="sub">' + esc(id) + '</span></span><span class="actions">' +
+          '<button type="button" class="btn xs" data-mv="' + i + '|-1"' + (i === 0 ? ' disabled' : '') + '>↑</button>' +
+          '<button type="button" class="btn xs" data-mv="' + i + '|1"' + (i === sel.length - 1 ? ' disabled' : '') + '>↓</button>' +
+          '<button type="button" class="btn xs danger" data-rm="' + i + '">Bỏ</button></span></li>'; }).join('') || '<li class="muted">Chưa chọn bài test nào.</li>';
+      $('#g-add').innerHTML = '<option value="">+ Thêm bài test…</option>' + A.tests.filter(t => sel.indexOf(t.test_id) < 0).map(t =>
+        '<option value="' + esc(t.test_id) + '">' + esc(t.test_name) + ' (' + esc(t.test_id) + ')' + (t.active ? '' : ' – đang tắt') + '</option>').join('');
+      $$('[data-mv]').forEach(b => b.onclick = () => { const [i, d] = b.dataset.mv.split('|').map(Number); [sel[i], sel[i + d]] = [sel[i + d], sel[i]]; render(); });
+      $$('[data-rm]').forEach(b => b.onclick = () => { sel.splice(Number(b.dataset.rm), 1); render(); });
+    };
+    const p = modal(isNew ? 'Tạo nhóm bài test' : 'Sửa nhóm ' + g.group_id,
+      '<div class="form-grid"><label>Mã nhóm *<input id="g-id" value="' + esc(g.group_id) + '"' + (isNew ? ' placeholder="vd: BA-VONG2"' : ' disabled') + '></label>' +
+      '<label>Tên nhóm *<input id="g-name" value="' + esc(g.group_name) + '"></label>' +
+      '<label class="full">Mô tả<input id="g-desc" value="' + esc(g.description) + '"></label></div>' +
+      '<label>Bài test trong nhóm</label><ul class="order-list" id="g-list"></ul><select id="g-add"></select>' +
+      '<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="g-active"' + (g.active ? ' checked' : '') + ' style="width:auto"> Nhóm đang hoạt động</label>' +
+      '<div class="error" id="g-err"></div>',
+      [{ label: 'Huỷ', value: null }, { label: 'Lưu', kind: 'primary', onClick: async () => {
+        const r = await api('adminSaveGroup', { group: { group_id: $('#g-id').value, group_name: $('#g-name').value, description: $('#g-desc').value, test_ids: sel, active: $('#g-active').checked } });
+        if (!r.ok) { $('#g-err').textContent = errText(r); return false; }
+        toast('Đã lưu nhóm', 'ok'); viewGroups();
+      } }], 'md');
+    $('#g-add').onchange = e => { if (e.target.value) { sel.push(e.target.value); render(); } };
+    render();
+    return p;
+  }
+
+  /* ------------------------------ tests & import ------------------------------ */
+  async function viewTests() {
+    const r = await call('adminListTests'); if (!r.ok) return;
+    $('#panel').innerHTML = '<div class="panel-head"><h1>Bài test</h1></div>' +
+      table(['Mã', 'Tên bài test', 'Thời lượng', 'Số câu', 'Điểm tối đa', 'Nhóm', 'Đang làm / Đã nộp', 'Trạng thái', ''], r.tests.map(t => [
+        '<span class="mono">' + esc(t.test_id) + '</span>', esc(t.test_name) + '<div class="sub">Import ' + fmt(t.imported_at) + '</div>',
+        t.duration_min + ' phút', String(t.question_count), String(t.max_score), t.groups.map(esc).join(', ') || '<span class="sub">chưa gán</span>',
+        t.in_progress + ' / ' + t.submitted, t.active ? pill('ACTIVE') : pill('DISABLED'),
+        '<div class="actions"><button class="btn xs" data-preview="' + esc(t.test_id) + '">Xem đề</button>' +
+        (isAdmin() ? '<button class="btn xs" data-toggle="' + esc(t.test_id) + '|' + (t.active ? '0' : '1') + '">' + (t.active ? 'Tắt' : 'Bật') + '</button>' : '') + '</div>'])) +
+      (isAdmin() ? importBlock() : '');
+    $$('[data-preview]').forEach(b => b.onclick = () => previewTest(b.dataset.preview));
+    $$('[data-toggle]').forEach(b => b.onclick = async () => {
+      const [id, on] = b.dataset.toggle.split('|');
+      if (on === '0' && !(await confirmBox('Tắt bài test?', '<p>Ứng viên sẽ không thấy bài này nữa, kể cả người đang làm dở.</p>', 'Tắt', true))) return;
+      const x = await call('adminSetTestActive', { test_id: id, active: on === '1' }); if (x.ok) viewTests();
+    });
+    if (isAdmin()) bindImport();
+  }
+
+  function importBlock() {
+    return '<h2>Import bài test</h2>' +
+      '<div class="dropzone" id="dz"><p><b>Kéo thả file vào đây</b> hoặc <label class="btn ghost sm" style="display:inline-flex;margin:0">Chọn file<input type="file" id="imp-file" accept=".csv,.xlsx,.xls" hidden></label></p>' +
+      '<p class="sub">Hỗ trợ .xlsx và .csv (UTF-8) theo đúng tiêu đề cột của template. Thông tin bài test chỉ cần ghi ở dòng đầu mỗi bài. ' +
+      '<a href="import-template.csv" download>Tải template</a></p></div><div id="imp-result"></div>';
+  }
+
+  function bindImport() {
+    const dz = $('#dz');
+    ['dragenter', 'dragover'].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.add('drag'); }));
+    ['dragleave', 'drop'].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.remove('drag'); }));
+    dz.addEventListener('drop', e => { const f = e.dataTransfer.files[0]; if (f) handleImportFile(f); });
+    $('#imp-file').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) handleImportFile(f); });
+  }
+
+  function parseCsv(text) {
+    text = text.replace(/^﻿/, '');
+    const rows = []; let row = [], f = '', q = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (q) { if (c === '"') { if (text[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c; }
+      else if (c === '"') q = true;
+      else if (c === ',') { row.push(f); f = ''; }
+      else if (c === '\n') { row.push(f.replace(/\r$/, '')); rows.push(row); row = []; f = ''; }
+      else f += c;
+    }
+    if (f !== '' || row.length) { row.push(f.replace(/\r$/, '')); rows.push(row); }
+    return rows;
+  }
+
+  const readAs = (file, kind) => new Promise((res, rej) => {
+    const rd = new FileReader(); rd.onload = () => res(rd.result); rd.onerror = () => rej(new Error('Không đọc được file.'));
+    if (kind === 'text') rd.readAsText(file, 'UTF-8'); else rd.readAsArrayBuffer(file);
+  });
+
+  async function readImportFile(file) {
+    const name = file.name.toLowerCase();
+    if (name.endsWith('.csv')) return parseCsv(await readAs(file, 'text'));
+    if (!window.XLSX) throw new Error('Không tải được thư viện đọc Excel. Dùng file .csv hoặc tải lại trang.');
+    const wb = XLSX.read(await readAs(file, 'buffer'), { type: 'array' });
+    return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '', raw: true });
+  }
+
+  async function handleImportFile(file) {
+    const out = $('#imp-result');
+    out.innerHTML = '<p class="muted">Đang đọc ' + esc(file.name) + '…</p>';
+    let grid;
+    try { grid = await readImportFile(file); } catch (e) { out.innerHTML = '<div class="notice">' + esc(e.message || e) + '</div>'; return; }
+    if (!grid.length) { out.innerHTML = '<div class="notice">File trống.</div>'; return; }
+    const head = grid[0].map(h => String(h).replace(/^﻿/, '').trim().toLowerCase());
+    const missing = ['test_id', 'question_id', 'type', 'prompt', 'max_score'].filter(h => head.indexOf(h) < 0);
+    if (missing.length) { out.innerHTML = '<div class="notice">Thiếu cột bắt buộc: <b>' + missing.join(', ') + '</b>. Hãy dùng đúng template.</div>'; return; }
+    const rows = grid.slice(1).filter(r => r.some(v => String(v).trim() !== '')).map(r => {
+      const o = {}; IMPORT_COLS.forEach(c => { const i = head.indexOf(c); o[c] = i >= 0 ? r[i] : ''; }); return o;
+    });
+    A.importRows = rows;
+    const r = await call('adminImport', { rows: rows, dryRun: true });
+    if (!r.ok) { out.innerHTML = ''; return; }
+    renderImportResult(file.name, rows, r);
+  }
+
+  function renderImportResult(fname, rows, r) {
+    const out = $('#imp-result');
+    const replacing = r.summary.filter(s => s.exists);
+    out.innerHTML = '<h3>Kết quả kiểm tra: ' + esc(fname) + '</h3>' +
+      table(['Mã bài test', 'Tên', 'Thời lượng', 'Số câu', 'Điểm tối đa', 'Hành động'], r.summary.map(s => [
+        '<span class="mono">' + esc(s.test_id) + '</span>', esc(s.test_name), (s.duration_min || '?') + ' phút', String(s.question_count), String(s.max_score),
+        s.exists ? '<span class="pill warn">Thay toàn bộ câu hỏi</span>' : '<span class="pill ok">Tạo mới</span>'])) +
+      (r.valid ? '' : '<div class="notice"><b>' + r.error_count + ' dòng lỗi.</b> Sửa file rồi tải lên lại.</div>') +
+      (replacing.length && r.valid ? '<div class="notice">Bài test đã tồn tại sẽ bị thay câu hỏi: ' + replacing.map(s => esc(s.test_id)).join(', ') +
+        '. Bài đã nộp vẫn giữ câu trả lời, nhưng nếu đổi mã câu hỏi thì sẽ không khớp khi chấm. Nên đặt mã mới (vd _V2) khi đổi đề.</div>' : '') +
+      table(['Dòng', 'test_id', 'question_id', 'type', 'Điểm', 'Kết quả'], rows.map((x, i) => [String(i + 2), esc(x.test_id), esc(x.question_id), esc(x.type), esc(x.max_score),
+        r.messages[i] === 'OK' ? '<span class="pill ok">OK</span>' : '<span class="small" style="color:var(--err)">' + esc(r.messages[i]) + '</span>']),
+      i => r.messages[i] === 'OK' ? '' : 'err') +
+      '<div class="row-end"><button class="btn ghost" id="imp-cancel">Huỷ</button>' +
+      '<button class="btn primary" id="imp-go"' + (r.valid ? '' : ' disabled') + '>Import ' + r.summary.length + ' bài test</button></div>';
+    $('#imp-cancel').onclick = () => { out.innerHTML = ''; A.importRows = null; };
+    $('#imp-go').onclick = async () => {
+      if (!(await confirmBox('Xác nhận import', '<p>Import ' + r.summary.map(s => '<b>' + esc(s.test_id) + '</b> (' + s.question_count + ' câu)').join(', ') + '?</p>', 'Import'))) return;
+      $('#imp-go').disabled = true;
+      const x = await call('adminImport', { rows: A.importRows, dryRun: false });
+      if (x.ok && x.imported) { toast('Đã import ' + x.summary.length + ' bài test', 'ok'); viewTests(); }
+      else $('#imp-go').disabled = false;
+    };
+  }
+
+  async function previewTest(id) {
+    const r = await call('adminPreviewTest', { test_id: id }); if (!r.ok) return;
+    const body = '<p class="muted">' + r.questions.length + ' câu · ' + r.test.duration_min + ' phút</p><div class="small">' + md(r.test.instructions) + '</div>' +
+      r.questions.map((q, i) => '<div class="g-item"><h3>' + (i + 1) + '. ' + esc(q.question_id) + ' · ' + esc(q.title) + ' <span class="sub">(' + esc(q.type) + ', ' + q.max_score + ' điểm' +
+        (q.allow_attachment ? ', ≤' + q.allow_attachment + ' file' : '') + ')</span></h3>' + (q.section ? '<div class="sub">' + esc(q.section) + '</div>' : '') +
+        (q.context ? md(q.context) : '') + '<div><b>' + md(q.prompt) + '</b></div>' +
+        (q.options.length ? q.options.map((o, j) => { const L = String.fromCharCode(65 + j); return '<div class="g-opt' + (String(q.answer_key).split(',').indexOf(L) >= 0 ? ' key' : '') + '">' + L + '. ' + esc(o) + '</div>'; }).join('') : '') +
+        (q.rubric_expected || q.rubric_redflags ? '<div class="rubric" style="margin-top:8px"><b>Kỳ vọng</b>' + esc(q.rubric_expected) + '<b>Red flags</b>' + esc(q.rubric_redflags) + '</div>' : '') + '</div>').join('');
+    modal(r.test.test_name + ' (' + r.test.test_id + ')', body, null, 'lg');
+  }
+
+  /* ------------------------------ grading ------------------------------ */
+  async function viewGrade(cid, tid) {
+    const r = await call('adminGetAttempt', { candidate_id: cid, test_id: tid });
+    if (!r.ok) { $('#panel').innerHTML = '<p>Không tải được bài làm. <a href="#candidates">Về danh sách ứng viên</a></p>'; return; }
+    const a = r.attempt, canGrade = a.status === 'SUBMITTED';
+    $('#panel').innerHTML = '<div class="panel-head"><h1>Chấm bài</h1><a class="btn ghost sm" href="#candidates">← Ứng viên</a></div>' +
+      '<div class="g-head"><div><b style="font-size:17px">' + esc(r.candidate.full_name) + '</b> <span class="sub">' + esc(r.candidate.candidate_id) + ' · ' + esc(r.candidate.username) + '</span>' +
+      '<div>' + esc(a.test_name) + ' · ' + pill(a.status) + (a.submit_reason === 'auto_timeout' ? ' <span class="pill warn">tự nộp khi hết giờ</span>' : '') + '</div></div>' +
+      '<div class="small">Bắt đầu ' + fmt(a.started_at) + '<br>Nộp ' + fmt(a.submitted_at) + '<br>Rời tab <b>' + (a.tab_switch_count || 0) + '</b> lần' +
+      (a.graded_by ? '<br>Chấm bởi ' + esc(a.graded_by) + ' lúc ' + fmt(a.graded_at) : '') + '</div></div>' +
+      (canGrade ? '' : '<div class="notice">Ứng viên chưa nộp bài. Bạn đang xem bản lưu tự động; chỉ chấm được sau khi nộp.</div>') +
+      '<div id="g-items"></div>' +
+      '<div class="g-foot"><div class="g-total" id="g-total"></div>' + (canGrade ? '<div class="actions"><button class="btn ghost" id="g-draft">Lưu nháp</button><button class="btn primary" id="g-done">Lưu & hoàn tất chấm</button></div>' : '') + '</div>';
+
+    $('#g-items').innerHTML = r.items.map((it, i) => {
+      let ans = '';
+      if (it.type.indexOf('mcq') === 0) {
+        const key = String(it.answer_key || '').split(','), got = String(it.answer || '').split(',').filter(Boolean);
+        ans = it.options.map((o, j) => { const L = String.fromCharCode(65 + j), k = key.indexOf(L) >= 0, p = got.indexOf(L) >= 0;
+          return '<div class="g-opt' + (k ? ' key' : '') + (p && !k ? ' picked wrong' : '') + '">' + (p ? '☑' : '☐') + ' ' + L + '. ' + esc(o) + (k ? ' ✓' : '') + '</div>'; }).join('') +
+          '<div class="sub" style="margin-top:6px">Tự động: ' + (it.auto_score == null ? (canGrade ? 0 : '—') : it.auto_score) + ' / ' + it.max_score + (got.length ? '' : ' · không trả lời') + '</div>';
+      } else if (it.type === 'text') {
+        ans = it.answer ? (window.DOMPurify ? DOMPurify.sanitize(it.answer) : esc(it.answer)) : '<span class="muted">(trống)</span>';
+      } else if (it.type === 'code') {
+        ans = '<div class="sub">' + esc(it.language) + '</div><pre class="code">' + (it.answer ? esc(it.answer) : '(trống)') + '</pre>';
+      } else if (!it.attachments.length) ans = '<span class="muted">(không nộp file)</span>';
+      if (it.attachments.length) ans += '<div style="margin-top:8px">' + it.attachments.map(f =>
+        '<button class="chip" data-file="' + esc(f.id) + '" data-name="' + esc(f.name) + '">📎 ' + esc(f.name) + ' · ' + Math.max(1, Math.round(f.size / 1024)) + ' KB</button>').join('') + '</div>';
+      const isMcq = it.type.indexOf('mcq') === 0;
+      return '<div class="g-item"><h3>' + (i + 1) + '. ' + esc(it.title || it.question_id) + ' <span class="sub">' + esc(it.question_id) + ' · ' + esc(it.type) + ' · tối đa ' + it.max_score + ' điểm</span></h3>' +
+        (it.section ? '<div class="sub">' + esc(it.section) + '</div>' : '') +
+        (it.context ? '<details class="ctx"><summary>Xem dữ liệu đề bài</summary>' + md(it.context) + '</details>' : '') +
+        '<div class="small">' + md(it.prompt) + '</div>' +
+        '<div class="g-cols"><div class="g-answer">' + ans + '</div><div>' +
+        (it.rubric_expected || it.rubric_redflags ? '<div class="rubric">' + (it.rubric_expected ? '<b>Kỳ vọng</b>' + esc(it.rubric_expected) : '') + (it.rubric_redflags ? '<b>Red flags</b>' + esc(it.rubric_redflags) : '') + '</div>' : '') +
+        '<div class="score-row">Điểm <input type="number" min="0" max="' + it.max_score + '" step="0.5" data-score="' + i + '" value="' + (it.manual_score == null ? '' : it.manual_score) + '"' + (canGrade ? '' : ' disabled') +
+        (isMcq ? ' placeholder="' + (it.auto_score == null ? 0 : it.auto_score) + '"' : '') + '> / ' + it.max_score + '</div>' +
+        (isMcq ? '<div class="sub">Để trống = dùng điểm tự động</div>' : '') +
+        '<textarea class="inp" data-note="' + i + '" placeholder="Nhận xét / bằng chứng"' + (canGrade ? '' : ' disabled') + '>' + esc(it.grader_note) + '</textarea></div></div></div>';
+    }).join('');
+
+    const total = () => r.items.reduce((s, it, i) => { const v = $('[data-score="' + i + '"]').value;
+      return s + (v === '' ? (it.auto_score || 0) : Number(v) || 0); }, 0);
+    const maxAll = r.items.reduce((s, it) => s + (it.max_score || 0), 0);
+    const ungraded = () => r.items.filter((it, i) => it.type.indexOf('mcq') !== 0 && $('[data-score="' + i + '"]').value === '').length;
+    const refresh = () => { $('#g-total').textContent = 'Tổng: ' + total() + ' / ' + maxAll + (canGrade && ungraded() ? ' · còn ' + ungraded() + ' câu tự luận chưa chấm' : ''); };
+    $$('[data-score]').forEach(el => el.addEventListener('input', refresh)); refresh();
+    $$('[data-file]').forEach(b => b.onclick = () => downloadFile(b.dataset.file, b.dataset.name));
+
+    const save = async final => {
+      for (const [i, it] of r.items.entries()) {
+        const v = $('[data-score="' + i + '"]').value;
+        if (v !== '' && (Number(v) < 0 || Number(v) > it.max_score)) { toast(it.question_id + ': điểm từ 0 đến ' + it.max_score, 'err'); return; }
+      }
+      if (final && ungraded() && !(await confirmBox('Còn câu chưa chấm', '<p>Còn ' + ungraded() + ' câu tự luận chưa có điểm (sẽ tính 0). Vẫn hoàn tất?</p>', 'Hoàn tất'))) return;
+      const grades = r.items.map((it, i) => ({ question_id: it.question_id, manual_score: $('[data-score="' + i + '"]').value, grader_note: $('[data-note="' + i + '"]').value }));
+      const x = await call('adminSaveGrades', { candidate_id: cid, test_id: tid, grades: grades, mark_graded: final });
+      if (x.ok) { toast((final ? 'Đã hoàn tất chấm. ' : 'Đã lưu nháp. ') + 'Tổng ' + x.total_score + '/' + x.max_score, 'ok'); if (final) location.hash = '#dashboard'; }
+    };
+    if (canGrade) { $('#g-draft').onclick = () => save(false); $('#g-done').onclick = () => save(true); }
+  }
+
+  async function downloadFile(id, name) {
+    toast('Đang tải ' + name + '…');
+    const r = await call('adminGetFile', { file_id: id }); if (!r.ok) return;
+    const bin = atob(r.data), bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const url = URL.createObjectURL(new Blob([bytes], { type: r.mime || 'application/octet-stream' }));
+    const a = document.createElement('a'); a.href = url; a.download = r.name || name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  }
+
+  /* ------------------------------ admins ------------------------------ */
+  async function viewAdmins() {
+    const r = await call('adminListAdmins'); if (!r.ok) return;
+    $('#panel').innerHTML = '<div class="panel-head"><h1>Quản trị viên</h1><button class="btn primary" id="btn-new-admin">+ Thêm tài khoản</button></div>' +
+      '<p class="muted small"><b>Quản trị viên</b>: toàn quyền. <b>Người chấm</b>: xem ứng viên, bài test và chấm bài; không tạo tài khoản, không import.</p>' +
+      table(['Tài khoản', 'Vai trò', 'Trạng thái', 'Đăng nhập gần nhất', ''], r.admins.map(x => [
+        '<b>' + esc(x.full_name) + '</b><div class="sub">' + esc(x.username) + (x.email ? ' · ' + esc(x.email) : '') + (x.admin_id === A.me.admin_id ? ' · (bạn)' : '') + '</div>',
+        x.role === 'ADMIN' ? 'Quản trị viên' : 'Người chấm', pill(x.status) + (x.must_change_pw ? ' <span class="pill warn">chờ đổi MK</span>' : ''), fmt(x.last_login_at),
+        x.admin_id === A.me.admin_id ? '' : '<div class="actions"><button class="btn xs" data-aedit="' + esc(x.admin_id) + '">Sửa</button><button class="btn xs" data-apw="' + esc(x.admin_id) + '">Cấp lại MK</button>' +
+          (x.status === 'ACTIVE' ? '<button class="btn xs danger" data-ast="' + esc(x.admin_id) + '|DISABLED">Vô hiệu</button>' : '<button class="btn xs" data-ast="' + esc(x.admin_id) + '|ACTIVE">Kích hoạt</button>') + '</div>']));
+    $('#btn-new-admin').onclick = () => editAdmin(null);
+    $$('[data-aedit]').forEach(b => b.onclick = () => editAdmin(r.admins.find(x => x.admin_id === b.dataset.aedit)));
+    $$('[data-apw]').forEach(b => b.onclick = async () => {
+      if (!(await confirmBox('Cấp lại mật khẩu tạm?', '<p>Người dùng phải đổi mật khẩu ở lần đăng nhập tới.</p>', 'Cấp lại'))) return;
+      const x = await call('adminResetAdminPassword', { admin_id: b.dataset.apw }); if (x.ok) adminCred(x).then(viewAdmins);
+    });
+    $$('[data-ast]').forEach(b => b.onclick = async () => {
+      const [id, st] = b.dataset.ast.split('|');
+      const x = await call('adminSetAdminStatus', { admin_id: id, status: st }); if (x.ok) viewAdmins();
+    });
+  }
+
+  function adminCred(x) {
+    const msg = 'Trang quản trị: ' + location.href.replace(/#.*$/, '') + '\nTên đăng nhập: ' + x.username + '\nMật khẩu tạm: ' + x.password;
+    return modal('Tài khoản quản trị', '<p>Mật khẩu tạm chỉ hiện 1 lần; người dùng phải đổi khi đăng nhập lần đầu.</p><div class="cred">' + esc(msg) + '</div>',
+      [{ label: 'Copy', onClick: async () => { try { await navigator.clipboard.writeText(msg); toast('Đã copy', 'ok'); } catch (e) {} return false; } }, { label: 'Đóng', kind: 'primary' }], 'md');
+  }
+
+  function editAdmin(x) {
+    const isNew = !x; x = x || { role: 'GRADER' };
+    return modal(isNew ? 'Thêm tài khoản quản trị' : 'Sửa tài khoản',
+      '<div class="form-grid"><label>Họ tên *<input id="a-name" value="' + esc(x.full_name) + '"></label><label>Email<input id="a-email" value="' + esc(x.email) + '"></label>' +
+      '<label>Tên đăng nhập *<input id="a-user" value="' + esc(x.username) + '"></label><label>Vai trò<select id="a-role"><option value="GRADER"' + (x.role === 'GRADER' ? ' selected' : '') + '>Người chấm</option>' +
+      '<option value="ADMIN"' + (x.role === 'ADMIN' ? ' selected' : '') + '>Quản trị viên</option></select></label></div><div class="error" id="a-err"></div>',
+      [{ label: 'Huỷ', value: null }, { label: isNew ? 'Tạo tài khoản' : 'Lưu', kind: 'primary', onClick: async () => {
+        const r = await api('adminSaveAdmin', { admin: { admin_id: x.admin_id, full_name: $('#a-name').value, email: $('#a-email').value, username: $('#a-user').value, role: $('#a-role').value } });
+        if (!r.ok) { $('#a-err').textContent = errText(r); return false; }
+        if (r.password) setTimeout(() => adminCred(r).then(viewAdmins), 0); else { toast('Đã lưu', 'ok'); viewAdmins(); }
+      } }], 'md');
+  }
+
+  /* ------------------------------ logs ------------------------------ */
+  async function viewLogs() {
+    $('#panel').innerHTML = '<div class="panel-head"><h1>Nhật ký</h1><div class="toolbar"><input id="log-q" placeholder="Lọc theo người, sự kiện, nội dung…"><button class="btn ghost sm" id="log-go">Lọc</button></div></div><div id="log-table"></div>';
+    const load = async () => {
+      const r = await call('adminLogs', { q: $('#log-q').value, limit: 300 }); if (!r.ok) return;
+      $('#log-table').innerHTML = table(['Thời gian', 'Người thực hiện', 'Sự kiện', 'Chi tiết'], r.logs.map(l => [fmt(l.timestamp), esc(l.actor), '<span class="mono">' + esc(l.event) + '</span>', '<span class="small">' + esc(l.detail) + '</span>']));
+    };
+    $('#log-go').onclick = load; $('#log-q').addEventListener('keydown', e => { if (e.key === 'Enter') load(); });
+    load();
+  }
+
+  /* ------------------------------ boot ------------------------------ */
+  (async function boot() {
+    if (!CFG.API_URL || /PASTE_DEPLOYMENT_ID/.test(CFG.API_URL)) { $('#login-error').textContent = 'Chưa cấu hình API_URL trong config.js.'; return; }
+    A.token = store.get('rt_admin_token');
+    if (!A.token) return showView('login');
+    const r = await api('adminMe');
+    if (!r.ok) return logout();
+    A.me = r.me; afterAuth();
+  })();
+})();

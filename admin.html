@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Routine · Quản trị bài test</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link href="style.css" rel="stylesheet">
+  <link href="admin.css" rel="stylesheet">
+</head>
+<body class="admin">
+  <!-- ĐĂNG NHẬP -->
+  <section id="view-login" class="view center">
+    <form id="login-form" class="card narrow" autocomplete="off">
+      <div class="brand">ROUTINE</div>
+      <h1>Quản trị bài test</h1>
+      <p class="muted">Dành cho bộ phận tuyển dụng và người chấm bài.</p>
+      <label>Tên đăng nhập<input id="login-user" required autocomplete="username"></label>
+      <label>Mật khẩu<input id="login-pass" type="password" required autocomplete="current-password"></label>
+      <div id="login-error" class="error" role="alert"></div>
+      <button type="submit" class="btn primary block" id="login-btn">Đăng nhập</button>
+    </form>
+  </section>
+
+  <!-- ĐỔI MẬT KHẨU BẮT BUỘC -->
+  <section id="view-changepw" class="view center hidden">
+    <form id="changepw-form" class="card narrow" autocomplete="off">
+      <div class="brand">ROUTINE</div>
+      <h1>Đặt mật khẩu mới</h1>
+      <p class="muted">Bạn đang dùng mật khẩu tạm. Hãy đặt mật khẩu riêng (tối thiểu 10 ký tự, có cả chữ và số).</p>
+      <label>Mật khẩu hiện tại<input id="cp-old" type="password" required autocomplete="current-password"></label>
+      <label>Mật khẩu mới<input id="cp-new" type="password" required autocomplete="new-password"></label>
+      <label>Nhập lại mật khẩu mới<input id="cp-new2" type="password" required autocomplete="new-password"></label>
+      <div id="cp-error" class="error" role="alert"></div>
+      <button type="submit" class="btn primary block">Lưu mật khẩu</button>
+      <button type="button" class="btn ghost block" data-action="logout">Đăng xuất</button>
+    </form>
+  </section>
+
+  <!-- KHUNG QUẢN TRỊ -->
+  <section id="view-shell" class="view hidden">
+    <header class="topbar">
+      <div class="tb-left"><span class="brand sm">ROUTINE</span><span>Quản trị bài test</span></div>
+      <div class="tb-right">
+        <span id="me-label" class="muted small"></span>
+        <button class="btn ghost sm" id="btn-changepw">Đổi mật khẩu</button>
+        <button class="btn ghost sm" data-action="logout">Đăng xuất</button>
+      </div>
+    </header>
+    <div class="admin-grid">
+      <nav class="side" id="side">
+        <a href="#dashboard" data-nav="dashboard">Tổng quan</a>
+        <a href="#candidates" data-nav="candidates">Ứng viên</a>
+        <a href="#groups" data-nav="groups">Nhóm bài test</a>
+        <a href="#tests" data-nav="tests">Bài test &amp; Import</a>
+        <a href="#admins" data-nav="admins" data-role="ADMIN">Quản trị viên</a>
+        <a href="#logs" data-nav="logs" data-role="ADMIN">Nhật ký</a>
+      </nav>
+      <main id="panel" class="panel"></main>
+    </div>
+  </section>
+
+  <div id="modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-box" id="modal-box">
+      <h2 id="modal-title"></h2>
+      <div id="modal-body"></div>
+      <div class="row-end" id="modal-actions"></div>
+    </div>
+  </div>
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.1.6/purify.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="config.js"></script>
+  <script src="admin.js"></script>
+</body>
+</html>

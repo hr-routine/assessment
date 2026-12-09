@@ -26,6 +26,18 @@
     </form>
   </section>
 
+  <!-- DANH SÁCH BÀI TEST -->
+  <section id="view-list" class="view center hidden">
+    <div class="card wide">
+      <div class="brand">ROUTINE</div>
+      <p class="muted" id="list-hello"></p>
+      <h1>Bài test của bạn</h1>
+      <p class="muted" id="list-window"></p>
+      <div id="test-list" class="test-list"></div>
+      <div class="row-end"><button class="btn ghost" data-action="logout">Đăng xuất</button></div>
+    </div>
+  </section>
+
   <!-- HƯỚNG DẪN -->
   <section id="view-intro" class="view center hidden">
     <div class="card wide">
@@ -43,7 +55,7 @@
         <li>Mỗi tài khoản chỉ làm 1 lần. Việc rời khỏi tab được ghi nhận.</li>
       </ul>
       <div class="row-end">
-        <button class="btn ghost" data-action="logout">Đăng xuất</button>
+        <button class="btn ghost" data-action="back">← Danh sách bài test</button>
         <button class="btn primary" id="start-btn">Bắt đầu làm bài</button>
       </div>
     </div>
@@ -69,9 +81,9 @@
   <section id="view-done" class="view center hidden">
     <div class="card narrow">
       <div class="brand">ROUTINE</div>
-      <h1>Đã nộp bài</h1>
+      <h1 id="done-title">Đã nộp bài</h1>
       <p id="done-msg" class="muted">Cảm ơn bạn đã hoàn thành bài test. Bộ phận tuyển dụng sẽ liên hệ trong thời gian sớm nhất.</p>
-      <button class="btn ghost" data-action="logout">Đăng xuất</button>
+      <div class="row-end"><button class="btn primary" data-action="back">Về danh sách bài test</button></div>
     </div>
   </section>
 
