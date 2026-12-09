@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Routine · Bài test tuyển dụng</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/quill@2.0.3/dist/quill.snow.css" rel="stylesheet">
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css" rel="stylesheet">
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/theme/material-darker.min.css" rel="stylesheet">
+  <link href="style.css" rel="stylesheet">
+</head>
+<body>
+  <!-- ĐĂNG NHẬP -->
+  <section id="view-login" class="view center">
+    <form id="login-form" class="card narrow" autocomplete="off">
+      <div class="brand">ROUTINE</div>
+      <h1>Bài test tuyển dụng</h1>
+      <p class="muted">Đăng nhập bằng tài khoản được gửi riêng cho bạn.</p>
+      <label>Tên đăng nhập<input id="login-user" name="username" required autocomplete="username"></label>
+      <label>Mật khẩu<input id="login-pass" name="password" type="password" required autocomplete="current-password"></label>
+      <div id="login-error" class="error" role="alert"></div>
+      <button type="submit" class="btn primary block" id="login-btn">Đăng nhập</button>
+    </form>
+  </section>
+
+  <!-- HƯỚNG DẪN -->
+  <section id="view-intro" class="view center hidden">
+    <div class="card wide">
+      <div class="brand">ROUTINE</div>
+      <p class="muted" id="intro-hello"></p>
+      <h1 id="intro-title"></h1>
+      <div class="facts">
+        <div><span class="k">Thời gian</span><span class="v" id="intro-duration"></span></div>
+        <div><span class="k">Số câu</span><span class="v" id="intro-count"></span></div>
+      </div>
+      <div class="instructions" id="intro-instructions"></div>
+      <ul class="rules">
+        <li>Đồng hồ bắt đầu chạy khi bạn bấm <b>Bắt đầu làm bài</b> và không dừng khi bạn thoát ra.</li>
+        <li>Bài làm tự lưu. Hết giờ hệ thống tự nộp.</li>
+        <li>Mỗi tài khoản chỉ làm 1 lần. Việc rời khỏi tab được ghi nhận.</li>
+      </ul>
+      <div class="row-end">
+        <button class="btn ghost" data-action="logout">Đăng xuất</button>
+        <button class="btn primary" id="start-btn">Bắt đầu làm bài</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- LÀM BÀI -->
+  <section id="view-exam" class="view hidden">
+    <header class="topbar">
+      <div class="tb-left"><span class="brand sm">ROUTINE</span><span id="exam-title"></span></div>
+      <div class="tb-right">
+        <span id="save-status" class="save-status"></span>
+        <span id="timer" class="timer" aria-live="polite">--:--</span>
+        <button class="btn primary" id="submit-btn">Nộp bài</button>
+      </div>
+    </header>
+    <div class="exam">
+      <nav id="qnav" class="qnav" aria-label="Danh sách câu hỏi"></nav>
+      <main id="qpane" class="qpane"></main>
+    </div>
+  </section>
+
+  <!-- HOÀN THÀNH -->
+  <section id="view-done" class="view center hidden">
+    <div class="card narrow">
+      <div class="brand">ROUTINE</div>
+      <h1>Đã nộp bài</h1>
+      <p id="done-msg" class="muted">Cảm ơn bạn đã hoàn thành bài test. Bộ phận tuyển dụng sẽ liên hệ trong thời gian sớm nhất.</p>
+      <button class="btn ghost" data-action="logout">Đăng xuất</button>
+    </div>
+  </section>
+
+  <!-- HỘP THOẠI -->
+  <div id="modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-box">
+      <h2 id="modal-title"></h2>
+      <div id="modal-body"></div>
+      <div class="row-end">
+        <button class="btn ghost" id="modal-cancel">Huỷ</button>
+        <button class="btn primary" id="modal-ok">Đồng ý</button>
+      </div>
+    </div>
+  </div>
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/quill@2.0.3/dist/quill.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/sql/sql.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/python/python.min.js"></script>
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

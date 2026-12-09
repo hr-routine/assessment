@@ -1,0 +1,474 @@
+/* Routine – Bài test tuyển dụng (Frontend, GitHub Pages) */
+(function () {
+  'use strict';
+
+  const CFG = window.APP_CONFIG || {};
+  const $ = (s, el) => (el || document).querySelector(s);
+  const ERR = {
+    INVALID_CREDENTIALS: 'Sai tên đăng nhập hoặc mật khẩu.',
+    ACCOUNT_LOCKED: 'Tài khoản đã bị khoá do nhập sai nhiều lần. Vui lòng liên hệ bộ phận tuyển dụng.',
+    NOT_OPEN_YET: 'Bài test chưa đến giờ mở.',
+    WINDOW_CLOSED: 'Đã hết thời hạn làm bài test.',
+    NO_TEST_ASSIGNED: 'Tài khoản chưa được cấp bài test.',
+    SESSION_EXPIRED: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.',
+    ALREADY_SUBMITTED: 'Bài đã được nộp.',
+    NOT_STARTED: 'Bài test chưa bắt đầu.',
+    FILE_TYPE_NOT_ALLOWED: 'Định dạng file không được phép.',
+    FILE_TOO_LARGE: 'File vượt dung lượng cho phép.',
+    TOO_MANY_FILES: 'Đã đủ số file cho phép ở câu này.',
+    ATTACHMENT_NOT_ALLOWED: 'Câu này không cho đính kèm file.',
+    ANSWER_TOO_LONG: 'Câu trả lời quá dài.',
+    NETWORK: 'Không kết nối được máy chủ. Kiểm tra mạng và thử lại.',
+    SERVER_ERROR: 'Máy chủ gặp lỗi. Vui lòng thử lại.'
+  };
+  const errText = (code) => ERR[code] || ('Có lỗi xảy ra (' + code + ').');
+
+  const S = {
+    token: null, data: null, current: 0, offset: 0, timerId: null, warned: false,
+    answers: {},      // qid -> {answer, attachments}
+    editors: {},      // qid -> {kind, get(), el}
+    pending: {},      // qid -> timeout id
+    saveChain: Promise.resolve(), saving: 0, submitting: false
+  };
+
+  /* ---------------- storage (an toàn khi trình duyệt chặn) ---------------- */
+  const store = {
+    get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } },
+    set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} },
+    del(k) { try { sessionStorage.removeItem(k); } catch (e) {} }
+  };
+
+  /* ---------------- API ---------------- */
+  async function api(action, payload) {
+    let res;
+    try {
+      res = await fetch(CFG.API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },   // tránh CORS preflight với Apps Script
+        body: JSON.stringify(Object.assign({ action: action, token: S.token }, payload || {}))
+      });
+    } catch (e) { return { ok: false, error: 'NETWORK' }; }
+    let j;
+    try { j = await res.json(); } catch (e) { return { ok: false, error: 'SERVER_ERROR' }; }
+    if (!j.ok && (j.error === 'SESSION_EXPIRED' || j.error === 'ACCOUNT_LOCKED') && action !== 'login') {
+      resetSession(errText(j.error));
+    }
+    return j;
+  }
+
+  /* ---------------- views ---------------- */
+  function show(id) {
+    document.querySelectorAll('.view').forEach(v => v.classList.add('hidden'));
+    $('#view-' + id).classList.remove('hidden');
+    window.scrollTo(0, 0);
+  }
+  function toast(msg, kind) {
+    const t = $('#toast');
+    t.textContent = msg; t.className = 'toast ' + (kind || '');
+    clearTimeout(t._h); t._h = setTimeout(() => t.classList.add('hidden'), 3500);
+  }
+  function modal(title, bodyHtml, okText, cancelText) {
+    return new Promise(resolve => {
+      $('#modal-title').textContent = title;
+      $('#modal-body').innerHTML = bodyHtml;
+      $('#modal-ok').textContent = okText || 'Đồng ý';
+      $('#modal-cancel').textContent = cancelText || 'Huỷ';
+      $('#modal-cancel').style.display = cancelText === null ? 'none' : '';
+      $('#modal').classList.remove('hidden');
+      const done = v => { $('#modal').classList.add('hidden'); $('#modal-ok').onclick = $('#modal-cancel').onclick = null; resolve(v); };
+      $('#modal-ok').onclick = () => done(true);
+      $('#modal-cancel').onclick = () => done(false);
+    });
+  }
+
+  /* ---------------- mini markdown (cho context / prompt do admin nhập) ---------------- */
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const inline = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>');
+  function md(text) {
+    const lines = String(text == null ? '' : text).replace(/\r/g, '').split('\n');
+    let html = '', i = 0;
+    while (i < lines.length) {
+      if (/^\s*\|.*\|\s*$/.test(lines[i])) {
+        const rows = [];
+        while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) rows.push(lines[i++]);
+        const cells = r => r.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+        const body = rows.filter(r => !/^\s*\|[\s\-:|]+\|\s*$/.test(r));
+        html += '<div class="tbl"><table>' + body.map((r, k) =>
+          '<tr>' + cells(r).map(c => k === 0 ? '<th>' + inline(c) + '</th>' : '<td>' + inline(c) + '</td>').join('') + '</tr>').join('') + '</table></div>';
+      } else if (/^\s*[-•]\s+/.test(lines[i])) {
+        let items = '';
+        while (i < lines.length && /^\s*[-•]\s+/.test(lines[i])) items += '<li>' + inline(lines[i++].replace(/^\s*[-•]\s+/, '')) + '</li>';
+        html += '<ul>' + items + '</ul>';
+      } else if (lines[i].trim() === '') { i++; }
+      else {
+        const para = [];
+        while (i < lines.length && lines[i].trim() !== '' && !/^\s*\|.*\|\s*$/.test(lines[i]) && !/^\s*[-•]\s+/.test(lines[i])) para.push(inline(lines[i++]));
+        html += '<p>' + para.join('<br>') + '</p>';
+      }
+    }
+    return html;
+  }
+
+  /* ---------------- login ---------------- */
+  $('#login-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const btn = $('#login-btn');
+    btn.disabled = true; btn.textContent = 'Đang đăng nhập…'; $('#login-error').textContent = '';
+    const r = await api('login', { username: $('#login-user').value.trim(), password: $('#login-pass').value });
+    btn.disabled = false; btn.textContent = 'Đăng nhập';
+    if (!r.ok) {
+      let msg = errText(r.error);
+      if (r.error === 'INVALID_CREDENTIALS' && r.remaining != null) msg += ' Còn ' + r.remaining + ' lần thử.';
+      if (r.error === 'NOT_OPEN_YET' && r.open_from) msg += ' Mở lúc ' + new Date(r.open_from).toLocaleString('vi-VN') + '.';
+      $('#login-error').textContent = msg;
+      return;
+    }
+    $('#login-pass').value = '';
+    S.token = r.token; store.set('rt_token', r.token);
+    loadTest();
+  });
+
+  document.addEventListener('click', async e => {
+    const a = e.target.closest('[data-action="logout"]');
+    if (!a) return;
+    await api('logout');
+    resetSession();
+  });
+
+  function resetSession(msg) {
+    S.token = null; S.data = null; store.del('rt_token');
+    clearInterval(S.timerId);
+    show('login');
+    if (msg) $('#login-error').textContent = msg;
+  }
+
+  /* ---------------- load + intro ---------------- */
+  async function loadTest() {
+    const r = await api('getTest');
+    if (!r.ok) { if (r.error !== 'SESSION_EXPIRED') resetSession(errText(r.error)); return; }
+    route(r);
+  }
+
+  function route(r) {
+    S.data = r;
+    S.offset = new Date(r.server_time).getTime() - Date.now();
+    if (r.status === 'SUBMITTED') return show('done');
+    if (r.status === 'EXPIRED') return resetSession(errText('WINDOW_CLOSED'));
+    if (r.status === 'IN_PROGRESS') return startExam(r);
+    $('#intro-hello').textContent = 'Xin chào ' + (r.candidate.full_name || '');
+    $('#intro-title').textContent = r.test.test_name;
+    $('#intro-duration').textContent = r.test.duration_min + ' phút';
+    $('#intro-count').textContent = r.test.question_count + ' câu';
+    $('#intro-instructions').innerHTML = md(r.test.instructions);
+    show('intro');
+  }
+
+  $('#start-btn').addEventListener('click', async () => {
+    const ok = await modal('Bắt đầu làm bài?', '<p>Đồng hồ <b>' + esc(S.data.test.duration_min) +
+      ' phút</b> sẽ bắt đầu chạy ngay và không dừng lại.</p>', 'Bắt đầu', 'Để sau');
+    if (!ok) return;
+    const b = $('#start-btn'); b.disabled = true;
+    const r = await api('start');
+    b.disabled = false;
+    if (!r.ok) return toast(errText(r.error), 'err');
+    route(r);
+  });
+
+  /* ---------------- exam ---------------- */
+  function startExam(r) {
+    S.answers = r.answers || {};
+    S.editors = {};
+    $('#exam-title').textContent = r.test.test_name;
+    const pane = $('#qpane'); pane.innerHTML = '';
+    r.questions.forEach((q, i) => pane.appendChild(buildQuestion(q, i)));
+    buildNav();
+    goTo(0);
+    show('exam');
+    startTimer();
+  }
+
+  function buildNav() {
+    const nav = $('#qnav'); nav.innerHTML = '';
+    let lastSection = null;
+    S.data.questions.forEach((q, i) => {
+      if (q.section && q.section !== lastSection) {
+        const h = document.createElement('div'); h.className = 'nav-sec'; h.textContent = q.section; nav.appendChild(h);
+        lastSection = q.section;
+      }
+      const b = document.createElement('button');
+      b.className = 'nav-item'; b.dataset.i = i;
+      b.innerHTML = '<span class="n">' + (i + 1) + '</span><span class="t">' + esc(q.title || q.question_id) + '</span>';
+      b.onclick = () => goTo(i);
+      nav.appendChild(b);
+    });
+    refreshNav();
+  }
+
+  function isAnswered(q) {
+    const a = S.answers[q.question_id] || {};
+    const files = (a.attachments || []).length;
+    if (q.type === 'file') return files > 0;
+    const ed = S.editors[q.question_id];
+    const v = ed ? ed.plain() : (a.answer || '');
+    return String(v).trim().length > 0 || files > 0;
+  }
+
+  function refreshNav() {
+    document.querySelectorAll('.nav-item').forEach(b => {
+      const q = S.data.questions[+b.dataset.i];
+      b.classList.toggle('done', isAnswered(q));
+      b.classList.toggle('active', +b.dataset.i === S.current);
+    });
+  }
+
+  function goTo(i) {
+    const prev = S.data.questions[S.current];
+    if (prev) flush(prev.question_id);
+    S.current = Math.max(0, Math.min(i, S.data.questions.length - 1));
+    document.querySelectorAll('.qcard').forEach((c, k) => c.classList.toggle('hidden', k !== S.current));
+    const ed = S.editors[S.data.questions[S.current].question_id];
+    if (ed && ed.refresh) setTimeout(ed.refresh, 0);
+    refreshNav();
+    $('#qpane').scrollTop = 0;
+  }
+
+  function buildQuestion(q, i) {
+    const card = document.createElement('article');
+    card.className = 'qcard hidden';
+    const total = S.data.questions.length;
+    card.innerHTML =
+      '<div class="q-meta"><span>Câu ' + (i + 1) + '/' + total + (q.section ? ' · ' + esc(q.section) : '') + '</span>' +
+      '<span>' + esc(q.max_score) + ' điểm</span></div>' +
+      '<h2>' + esc(q.title || '') + '</h2>' +
+      (q.context ? '<div class="q-context">' + md(q.context) + '</div>' : '') +
+      '<div class="q-prompt">' + md(q.prompt) + '</div>' +
+      '<div class="q-answer"></div>' +
+      (q.allow_attachment ? '<div class="q-files"></div>' : '') +
+      '<div class="q-foot"><button class="btn ghost" data-nav="-1"' + (i === 0 ? ' disabled' : '') + '>← Câu trước</button>' +
+      '<button class="btn ghost" data-nav="1"' + (i === total - 1 ? ' disabled' : '') + '>Câu sau →</button></div>';
+    card.querySelectorAll('[data-nav]').forEach(b => b.onclick = () => goTo(S.current + Number(b.dataset.nav)));
+
+    const host = $('.q-answer', card);
+    const saved = (S.answers[q.question_id] || {}).answer || '';
+    if (q.type === 'mcq_single' || q.type === 'mcq_multi') buildMcq(q, host, saved);
+    else if (q.type === 'text') buildRich(q, host, saved);
+    else if (q.type === 'code') buildCode(q, host, saved);
+    else if (q.type === 'file') host.innerHTML = '<p class="muted">Câu này trả lời bằng file đính kèm.</p>';
+    if (q.allow_attachment) buildFiles(q, $('.q-files', card));
+    return card;
+  }
+
+  function buildMcq(q, host, saved) {
+    const multi = q.type === 'mcq_multi';
+    const picked = String(saved).split(',').filter(Boolean);
+    host.innerHTML = '<p class="hint">' + (multi ? 'Chọn tất cả đáp án đúng.' : 'Chọn 1 đáp án.') + '</p>' +
+      q.options.map((o, j) => {
+        const L = String.fromCharCode(65 + j);
+        return '<label class="opt"><input type="' + (multi ? 'checkbox' : 'radio') + '" name="o_' + esc(q.question_id) +
+          '" value="' + L + '"' + (picked.indexOf(L) >= 0 ? ' checked' : '') + '><span class="L">' + L + '</span><span>' + esc(o) + '</span></label>';
+      }).join('');
+    const get = () => Array.from(host.querySelectorAll('input:checked')).map(x => x.value).join(',');
+    S.editors[q.question_id] = { get: get, plain: get };
+    host.addEventListener('change', () => { queueSave(q.question_id, 0); refreshNav(); });
+  }
+
+  function buildRich(q, host, saved) {
+    host.innerHTML = '<div class="rich"></div>';
+    const quill = new Quill($('.rich', host), {
+      theme: 'snow',
+      placeholder: 'Nhập câu trả lời…',
+      modules: {
+        toolbar: [[{ header: [2, 3, false] }], ['bold', 'italic', 'underline', 'strike'],
+          [{ list: 'ordered' }, { list: 'bullet' }, { indent: '-1' }, { indent: '+1' }],
+          ['blockquote', 'code-block', 'link'], [{ color: [] }, { background: [] }], ['clean']]
+      }
+    });
+    if (saved) quill.setContents(quill.clipboard.convert({ html: saved }), 'silent');
+    S.editors[q.question_id] = {
+      get: () => (quill.getText().trim() ? quill.getSemanticHTML() : ''),
+      plain: () => quill.getText().trim()
+    };
+    quill.on('text-change', (d, o, source) => { if (source === 'user') { queueSave(q.question_id); refreshNavSoon(); } });
+    quill.root.addEventListener('paste', e => logPaste(q, e));
+  }
+
+  function buildCode(q, host, saved) {
+    const modes = { sql: 'text/x-sql', javascript: 'javascript', python: 'python', json: { name: 'javascript', json: true }, text: null };
+    host.innerHTML = '<div class="code-head"><span>' + esc((q.language || 'text').toUpperCase()) + '</span><span class="muted">Tab để thụt lề · Ctrl/⌘+S để lưu</span></div><textarea></textarea>';
+    const cm = CodeMirror.fromTextArea($('textarea', host), {
+      value: saved, mode: modes[q.language] === undefined ? null : modes[q.language], theme: 'material-darker',
+      lineNumbers: true, indentUnit: 2, tabSize: 2, lineWrapping: true, viewportMargin: Infinity,
+      extraKeys: { 'Ctrl-S': () => flush(q.question_id), 'Cmd-S': () => flush(q.question_id) }
+    });
+    cm.setValue(saved);
+    S.editors[q.question_id] = { get: () => cm.getValue(), plain: () => cm.getValue(), refresh: () => cm.refresh() };
+    cm.on('change', (inst, ch) => { if (ch.origin !== 'setValue') { queueSave(q.question_id); refreshNavSoon(); } });
+    cm.on('paste', (inst, e) => logPaste(q, e));
+  }
+
+  function buildFiles(q, host) {
+    const lim = S.data.limits;
+    host.innerHTML = '<div class="files-head"><b>File đính kèm</b> <span class="muted">(tối đa ' + q.allow_attachment +
+      ' file · ' + lim.max_file_mb + ' MB/file · ' + lim.allowed_ext.join(', ') + ')</span></div>' +
+      '<ul class="file-list"></ul><label class="btn ghost file-btn">+ Thêm file<input type="file" multiple hidden></label>';
+    renderFiles(q, host);
+    $('input[type=file]', host).addEventListener('change', async e => {
+      const files = Array.from(e.target.files); e.target.value = '';
+      for (const f of files) await uploadOne(q, host, f);
+    });
+  }
+
+  function renderFiles(q, host) {
+    const list = (S.answers[q.question_id] || {}).attachments || [];
+    $('.file-list', host).innerHTML = list.map(f =>
+      '<li><span>📎 ' + esc(f.name) + ' <span class="muted">(' + Math.max(1, Math.round(f.size / 1024)) + ' KB)</span></span>' +
+      '<button class="link-btn" data-fid="' + esc(f.id) + '">Xoá</button></li>').join('') || '<li class="muted">Chưa có file.</li>';
+    $('.file-list', host).querySelectorAll('[data-fid]').forEach(b => b.onclick = async () => {
+      const ok = await modal('Xoá file?', '<p>' + esc(b.parentElement.firstChild.textContent) + '</p>', 'Xoá', 'Huỷ');
+      if (!ok) return;
+      const r = await api('removeFile', { question_id: q.question_id, file_id: b.dataset.fid });
+      if (!r.ok) return toast(errText(r.error), 'err');
+      setAttachments(q, r.attachments); renderFiles(q, host);
+    });
+    $('.file-btn', host).classList.toggle('hidden', list.length >= q.allow_attachment);
+  }
+
+  function setAttachments(q, list) {
+    S.answers[q.question_id] = Object.assign(S.answers[q.question_id] || {}, { attachments: list });
+    refreshNav();
+  }
+
+  async function uploadOne(q, host, f) {
+    const lim = S.data.limits;
+    const ext = (f.name.split('.').pop() || '').toLowerCase();
+    if (lim.allowed_ext.indexOf(ext) < 0) return toast(f.name + ': ' + errText('FILE_TYPE_NOT_ALLOWED'), 'err');
+    if (f.size > lim.max_file_mb * 1024 * 1024) return toast(f.name + ': ' + errText('FILE_TOO_LARGE'), 'err');
+    const cur = ((S.answers[q.question_id] || {}).attachments || []).length;
+    if (cur >= q.allow_attachment) return toast(errText('TOO_MANY_FILES'), 'err');
+    setStatus('Đang tải ' + f.name + '…');
+    const data = await new Promise((res, rej) => {
+      const rd = new FileReader();
+      rd.onload = () => res(String(rd.result).split(',')[1] || '');
+      rd.onerror = rej;
+      rd.readAsDataURL(f);
+    }).catch(() => null);
+    if (data == null) { setStatus(''); return toast('Không đọc được file.', 'err'); }
+    const r = await api('upload', { question_id: q.question_id, filename: f.name, data: data });
+    if (!r.ok) { setStatus('Lỗi tải file', 'err'); return toast(f.name + ': ' + errText(r.error), 'err'); }
+    setAttachments(q, r.attachments); renderFiles(q, host);
+    setStatus('Đã tải lên ' + f.name, 'ok');
+  }
+
+  /* ---------------- autosave ---------------- */
+  let navT;
+  function refreshNavSoon() { clearTimeout(navT); navT = setTimeout(refreshNav, 400); }
+
+  function queueSave(qid, delay) {
+    clearTimeout(S.pending[qid]);
+    setStatus('Chưa lưu…');
+    S.pending[qid] = setTimeout(() => flush(qid), delay == null ? (CFG.AUTOSAVE_MS || 1500) : delay);
+  }
+
+  function flush(qid) {
+    if (!(qid in S.pending)) return S.saveChain;
+    clearTimeout(S.pending[qid]); delete S.pending[qid];
+    const ed = S.editors[qid]; if (!ed) return S.saveChain;
+    const value = ed.get();
+    S.saving++;
+    setStatus('Đang lưu…');
+    S.saveChain = S.saveChain.then(async () => {
+      let r = await api('save', { question_id: qid, answer: value });
+      if (!r.ok && r.error === 'NETWORK') { await new Promise(x => setTimeout(x, 2000)); r = await api('save', { question_id: qid, answer: value }); }
+      S.saving--;
+      if (r.ok) {
+        S.answers[qid] = Object.assign(S.answers[qid] || {}, { answer: value });
+        if (!S.saving && !Object.keys(S.pending).length) setStatus('Đã lưu ' + new Date().toLocaleTimeString('vi-VN'), 'ok');
+      } else if (r.error === 'ALREADY_SUBMITTED') {
+        show('done');
+      } else {
+        setStatus('Lỗi lưu – sẽ thử lại', 'err');
+        toast(errText(r.error), 'err');
+        if (r.error === 'NETWORK' || r.error === 'SERVER_ERROR') queueSave(qid, 5000);
+      }
+    });
+    return S.saveChain;
+  }
+
+  function flushAll() {
+    Object.keys(S.pending).forEach(flush);
+    return S.saveChain;
+  }
+
+  function setStatus(msg, kind) {
+    const el = $('#save-status'); el.textContent = msg; el.className = 'save-status ' + (kind || '');
+  }
+
+  /* ---------------- timer + submit ---------------- */
+  function startTimer() {
+    clearInterval(S.timerId);
+    S.warned = false;
+    const end = new Date(S.data.deadline_at).getTime();
+    const tick = () => {
+      const left = end - (Date.now() + S.offset);
+      const el = $('#timer');
+      if (left <= 0) { el.textContent = '00:00'; clearInterval(S.timerId); return doSubmit(true); }
+      const m = Math.floor(left / 60000), s = Math.floor((left % 60000) / 1000);
+      el.textContent = (m >= 60 ? Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0') : String(m).padStart(2, '0')) + ':' + String(s).padStart(2, '0');
+      const warnMs = (CFG.WARN_BEFORE_END_MIN || 5) * 60000;
+      el.classList.toggle('warn', left <= warnMs);
+      if (left <= warnMs && !S.warned) { S.warned = true; toast('Còn ' + (CFG.WARN_BEFORE_END_MIN || 5) + ' phút. Hãy kiểm tra lại bài.', 'warn'); }
+    };
+    tick();
+    S.timerId = setInterval(tick, 1000);
+  }
+
+  $('#submit-btn').addEventListener('click', () => doSubmit(false));
+
+  async function doSubmit(auto) {
+    if (S.submitting) return;
+    await flushAll();
+    if (!auto) {
+      const empty = S.data.questions.filter(q => !isAnswered(q));
+      const ok = await modal('Nộp bài?',
+        (empty.length ? '<p>Còn <b>' + empty.length + ' câu chưa trả lời</b>: ' + empty.map(q => esc(q.title || q.question_id)).join(', ') + '.</p>' : '<p>Bạn đã trả lời tất cả các câu.</p>') +
+        '<p>Sau khi nộp bạn không thể sửa bài.</p>', 'Nộp bài', 'Làm tiếp');
+      if (!ok) return;
+    }
+    S.submitting = true;
+    $('#submit-btn').disabled = true;
+    setStatus('Đang nộp bài…');
+    const r = await api('submit');
+    S.submitting = false;
+    $('#submit-btn').disabled = false;
+    if (r.ok || r.error === 'ALREADY_SUBMITTED') {
+      clearInterval(S.timerId);
+      if (auto) $('#done-msg').textContent = 'Đã hết thời gian, hệ thống đã tự nộp bài của bạn. Cảm ơn bạn đã tham gia.';
+      return show('done');
+    }
+    toast(errText(r.error), 'err');
+    if (auto) setTimeout(() => doSubmit(true), 5000);
+  }
+
+  /* ---------------- ghi nhận hành vi ---------------- */
+  function inExam() { return !$('#view-exam').classList.contains('hidden'); }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden' && inExam()) {
+      flushAll();
+      api('event', { type: 'tab_hidden' });
+    }
+  });
+  function logPaste(q, e) {
+    const text = (e.clipboardData && e.clipboardData.getData('text')) || '';
+    if (text.length > 200) api('event', { type: 'paste', detail: q.question_id + ' ' + text.length + ' ký tự' });
+  }
+  window.addEventListener('beforeunload', e => {
+    if (inExam() && (Object.keys(S.pending).length || S.saving)) { flushAll(); e.preventDefault(); e.returnValue = ''; }
+  });
+
+  /* ---------------- boot ---------------- */
+  if (!CFG.API_URL || /PASTE_DEPLOYMENT_ID/.test(CFG.API_URL)) {
+    $('#login-error').textContent = 'Chưa cấu hình API_URL trong config.js.';
+  }
+  S.token = store.get('rt_token');
+  if (S.token) loadTest(); else show('login');
+})();
