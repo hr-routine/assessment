@@ -111,7 +111,7 @@
         body: JSON.stringify(Object.assign({ action: action, token: A.token }, payload || {})) });
     } catch (e) { return { ok: false, error: 'NETWORK' }; }
     let j; try { j = await res.json(); } catch (e) { return { ok: false, error: 'SERVER_ERROR' }; }
-    if (!j.ok && ['SESSION_EXPIRED', 'ACCOUNT_LOCKED'].indexOf(j.error) >= 0 && action !== 'adminLogin') { logout(errText(j)); }
+    if (!j.ok && ['SESSION_EXPIRED', 'ACCOUNT_LOCKED'].indexOf(j.error) >= 0 && action !== 'login') { logout(errText(j)); }
     if (!j.ok && j.error === 'MUST_CHANGE_PASSWORD') showView('changepw');
     return j;
   }
@@ -130,10 +130,15 @@
   $('#login-form').addEventListener('submit', async e => {
     e.preventDefault();
     const b = $('#login-btn'); b.disabled = true; $('#login-error').textContent = '';
-    const r = await api('adminLogin', { username: $('#login-user').value.trim(), password: $('#login-pass').value });
+    const r = await api('login', { username: $('#login-user').value.trim(), password: $('#login-pass').value });
     b.disabled = false;
     if (!r.ok) { $('#login-error').textContent = errText(r) + (r.remaining != null && r.error === 'INVALID_CREDENTIALS' ? ' Còn ' + r.remaining + ' lần thử.' : ''); return; }
     $('#login-pass').value = '';
+    if (r.role === 'candidate') {   // tài khoản ứng viên → chuyển về trang làm bài
+      store.set('rt_token', r.token);
+      location.href = candidateUrl();
+      return;
+    }
     A.token = r.token; A.me = r.me; store.set('rt_admin_token', r.token);
     afterAuth();
   });
@@ -162,7 +167,7 @@
 
   $('#changepw-form').addEventListener('submit', async e => {
     e.preventDefault();
-    const msg = await changePassword($('#cp-old').value, $('#cp-new').value, $('#cp-new2').value);
+    const msg = await changePassword('', $('#cp-new').value, $('#cp-new2').value);   // lần đầu: không cần mật khẩu cũ
     if (msg) { $('#cp-error').textContent = msg; return; }
     $('#changepw-form').reset(); $('#cp-error').textContent = '';
     toast('Đã đổi mật khẩu', 'ok'); afterAuth();

@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>Routine · Quản trị bài test</title>
+  <link rel="preconnect" href="https://script.google.com">
+  <link rel="preconnect" href="https://script.googleusercontent.com" crossorigin>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
   <link href="style.css" rel="stylesheet">
@@ -16,7 +18,7 @@
     <form id="login-form" class="card narrow" autocomplete="off">
       <div class="brand">ROUTINE</div>
       <h1>Quản trị bài test</h1>
-      <p class="muted">Dành cho bộ phận tuyển dụng và người chấm bài.</p>
+      <p class="muted">Dành cho bộ phận tuyển dụng và người chấm bài. Ứng viên đăng nhập ở đây sẽ được chuyển về trang làm bài.</p>
       <label>Tên đăng nhập<input id="login-user" required autocomplete="username"></label>
       <label>Mật khẩu<input id="login-pass" type="password" required autocomplete="current-password"></label>
       <div id="login-error" class="error" role="alert"></div>
@@ -29,8 +31,7 @@
     <form id="changepw-form" class="card narrow" autocomplete="off">
       <div class="brand">ROUTINE</div>
       <h1>Đặt mật khẩu mới</h1>
-      <p class="muted">Bạn đang dùng mật khẩu tạm. Hãy đặt mật khẩu riêng (tối thiểu 10 ký tự, có cả chữ và số).</p>
-      <label>Mật khẩu hiện tại<input id="cp-old" type="password" required autocomplete="current-password"></label>
+      <p class="muted">Lần đầu đăng nhập: hãy đặt mật khẩu riêng (tối thiểu 10 ký tự, có cả chữ và số).</p>
       <label>Mật khẩu mới<input id="cp-new" type="password" required autocomplete="new-password"></label>
       <label>Nhập lại mật khẩu mới<input id="cp-new2" type="password" required autocomplete="new-password"></label>
       <div id="cp-error" class="error" role="alert"></div>

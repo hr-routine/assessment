@@ -127,6 +127,11 @@
       return;
     }
     $('#login-pass').value = '';
+    if (r.role === 'admin') {   // tài khoản quản trị → chuyển sang trang quản trị
+      store.set('rt_admin_token', r.token);
+      location.href = 'admin.html';
+      return;
+    }
     S.token = r.token; store.set('rt_token', r.token);
     loadList();
   });
@@ -407,6 +412,10 @@
     clearTimeout(S.pending[qid]); delete S.pending[qid];
     const ed = S.editors[qid]; if (!ed) return S.saveChain;
     const value = ed.get();
+    if (value === ((S.answers[qid] || {}).answer || '')) {   // không đổi → không gọi server
+      if (!S.saving && !Object.keys(S.pending).length) setStatus('Đã lưu', 'ok');
+      return S.saveChain;
+    }
     S.saving++;
     setStatus('Đang lưu…');
     S.saveChain = S.saveChain.then(async () => {
