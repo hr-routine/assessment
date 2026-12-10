@@ -66,7 +66,7 @@
 
   /* ---------------- views ---------------- */
   function show(id) {
-    const boot = document.getElementById('boot'); if (boot) boot.remove();
+    const boot = document.getElementById('boot'); if (boot) { boot.remove(); prefetchEditors(); }
     document.querySelectorAll('.view').forEach(v => v.classList.add('hidden'));
     $('#view-' + id).classList.remove('hidden');
     window.scrollTo(0, 0);
@@ -202,7 +202,11 @@
     S.data = r;
     S.offset = new Date(r.server_time).getTime() - Date.now();
     if (r.status === 'SUBMITTED') { draft.clear(); $('#done-title').textContent = 'Đã nộp: ' + r.test.test_name; return show('done'); }
-    if (r.status === 'IN_PROGRESS') return startExam(r);
+    if (r.status === 'IN_PROGRESS') {
+      const slow = setTimeout(() => toast('Đang tải trình soạn thảo…'), 400);
+      return loadEditors().then(() => { clearTimeout(slow); if (S.data === r) startExam(r); },
+        () => { clearTimeout(slow); toast('Không tải được trình soạn thảo. Kiểm tra mạng rồi bấm lại.', 'err'); loadList(); });
+    }
     $('#intro-hello').textContent = r.window && r.window.open_until ? 'Hạn chót: ' + fmt(r.window.open_until) : '';
     $('#start-btn').disabled = r.window && r.window.state !== 'OPEN';
     $('#intro-title').textContent = r.test.test_name;
@@ -226,6 +230,33 @@
   });
 
   /* ---------------- exam ---------------- */
+  /* ---------------- tải trình soạn thảo theo nhu cầu ----------------
+   * Màn hình đăng nhập chỉ cần app.js; Quill + CodeMirror (~200 KB) tải ngầm ngay sau khi form đã hiện,
+   * nên khi ứng viên bấm vào bài thì thường đã sẵn sàng. */
+  const VENDOR_V = { quill: '2.0.3', cm: '5.65.16' };
+  let editorsP = null;
+  function addCss(href) { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = href; document.head.appendChild(l); }
+  function addJs(src) {
+    return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error(src)); document.head.appendChild(s); });
+  }
+  function loadEditors() {
+    if (editorsP) return editorsP;
+    if (window.Quill && window.CodeMirror) return Promise.resolve();   // đã có sẵn (vd. nhúng thẳng trong HTML)
+    addCss('vendor/quill/quill.snow.css?v=' + VENDOR_V.quill);
+    addCss('vendor/codemirror/codemirror.css?v=' + VENDOR_V.cm);
+    addCss('vendor/codemirror/material-darker.css?v=' + VENDOR_V.cm);
+    const cm = window.CodeMirror ? Promise.resolve() : addJs('vendor/codemirror/codemirror.js?v=' + VENDOR_V.cm);
+    editorsP = Promise.all([
+      window.Quill ? Promise.resolve() : addJs('vendor/quill/quill.js?v=' + VENDOR_V.quill),
+      cm.then(() => Promise.all(['sql', 'javascript', 'python'].map(m => addJs('vendor/codemirror/mode/' + m + '.js?v=' + VENDOR_V.cm))))
+    ]).catch(e => { editorsP = null; throw e; });
+    return editorsP;
+  }
+  function prefetchEditors() {
+    const go = () => loadEditors().catch(() => {});
+    if ('requestIdleCallback' in window) requestIdleCallback(go, { timeout: 1500 }); else setTimeout(go, 600);
+  }
+
   function startExam(r) {
     S.answers = r.answers || {};
     S.editors = {};

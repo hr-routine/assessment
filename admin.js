@@ -78,7 +78,7 @@
   /** Thư viện đọc Excel (~0,9 MB) chỉ tải khi cần import file .xlsx. */
   let xlsxLoading = null;
   const loadXlsx = () => window.XLSX ? Promise.resolve() : (xlsxLoading = xlsxLoading || new Promise(res => {
-    const sc = document.createElement('script'); sc.src = 'vendor/xlsx/xlsx.full.min.js'; sc.onload = sc.onerror = () => res(); document.head.appendChild(sc);
+    const sc = document.createElement('script'); sc.src = 'vendor/xlsx/xlsx.full.min.js?v=0.18.5'; sc.onload = sc.onerror = () => res(); document.head.appendChild(sc);
   }));
   const isAdmin = () => A.me && A.me.role === 'ADMIN';
   /** Có ít nhất 1 trong các quyền (ADMIN luôn có toàn quyền). */

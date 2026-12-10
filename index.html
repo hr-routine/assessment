@@ -11,10 +11,7 @@
   <link rel="preconnect" href="https://script.googleusercontent.com" crossorigin>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link href="vendor/quill/quill.snow.css" rel="stylesheet">
-  <link href="vendor/codemirror/codemirror.css" rel="stylesheet">
-  <link href="vendor/codemirror/material-darker.css" rel="stylesheet">
-  <link href="style.css" rel="stylesheet">
+  <link href="style.css?v=2.9.0" rel="stylesheet">
 </head>
 <body>
   <!-- ĐĂNG NHẬP -->
@@ -113,12 +110,8 @@
   </div>
   <div id="toast" class="toast hidden"></div>
 
-  <script src="vendor/quill/quill.js"></script>
-  <script src="vendor/codemirror/codemirror.js"></script>
-  <script src="vendor/codemirror/mode/sql.js"></script>
-  <script src="vendor/codemirror/mode/javascript.js"></script>
-  <script src="vendor/codemirror/mode/python.js"></script>
+  <!-- Trình soạn thảo (Quill, CodeMirror) được app.js tải ngầm sau khi form đăng nhập đã hiện -->
   <script src="config.js"></script>
-  <script src="app.js"></script>
+  <script src="app.js?v=2.9.0"></script>
 </body>
 </html>
