@@ -199,6 +199,12 @@ Khuyến nghị vận hành:
 - Ưu tiên import bằng file `.csv`. SheetJS 0.18.5 (bản cuối trên npm) có lỗi đã công bố khi đọc file Excel được tạo có chủ đích; chỉ quản trị viên mới import, nên chỉ mở file `.xlsx` do chính bạn tạo.
 - Deploy Web App: **Execute as: Me**, **Who has access: Anyone**. Bắt buộc như vậy để trang GitHub gọi được; mọi thao tác vẫn cần token đăng nhập.
 
+## Sửa tên, thời lượng, hướng dẫn bài test (v2.9.2)
+
+Trang **Bài test & Import → Sửa** (cần quyền "Import, bật / tắt bài test"). Thời lượng mới áp dụng cho ứng viên bắt đầu sau khi lưu; người đang làm giữ hạn nộp cũ (dùng Gia hạn nếu cần). Import lại file đề sẽ ghi đè các thông tin này.
+
+Phân biệt 2 loại thời gian: **Thời lượng** (ở bài test) = số phút làm bài tính từ lúc bấm Bắt đầu; **Mở từ / Hạn chót** (ở từng ứng viên) = khoảng thời gian được phép bắt đầu và phải nộp. Bài tự nộp khi hết thời lượng hoặc tới hạn chót, tuỳ mốc nào đến trước.
+
 ## Đổi nhóm khi ứng viên đang làm dở bài (v2.9.1)
 
 Nếu nhóm mới không có bài ứng viên đang làm, form Sửa ứng viên hiện 2 lựa chọn: **Nộp luôn bài đang làm** (giữ câu đã trả lời để chấm, ghi `submit_reason = group_changed`) hoặc **Huỷ lượt làm dở** (xoá câu trả lời và file của bài đó). Cần quyền "Gia hạn, cho làm lại lượt làm". Nếu nhóm mới vẫn có bài đang làm thì đổi ngay, giữ nguyên lượt làm.

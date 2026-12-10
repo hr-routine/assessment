@@ -1,0 +1,8 @@
+﻿test_id,test_name,duration_min,instructions,question_id,order,section,type,language,title,context,prompt,options,answer_key,max_score,allow_attachment,rubric_expected,rubric_redflags,level
+DEMO,Bài test mẫu (định dạng import),30,"Bài mẫu để kiểm tra định dạng. Thời gian 30 phút, bài tự lưu, hết giờ tự nộp.",Q01,1,Trắc nghiệm,mcq_single,,Câu 1 đáp án,"| Chỉ số | Tuần 1 | Tuần 2 |
+| --- | --- | --- |
+| Đơn hàng | 1.000 | 800 |",Số đơn giảm bao nhiêu phần trăm?,10% || 20% || 25% || 80%,B,5,0,B,,1
+,,,,Q02,2,Trắc nghiệm,mcq_multi,,Câu nhiều đáp án,,Chọn TẤT CẢ các chỉ số thuộc phễu chuyển đổi:,Tỷ lệ thêm vào giỏ || Lương nhân viên || Tỷ lệ hoàn tất thanh toán || Diện tích cửa hàng,"A,C",5,0,"A, C",,1
+,,,,Q03,3,Tự luận,text,,Trả lời có định dạng,,"Trình bày quy trình đổi trả (dùng heading, danh sách, in đậm). Có thể đính kèm sơ đồ.",,,10,2,"Có cấu trúc rõ, đủ ngoại lệ",Chỉ happy case,2
+,,,,Q04,4,Kỹ thuật,code,sql,Viết SQL,"**Bảng** `orders(order_id, status, created_at)`",Đếm số đơn COMPLETED theo ngày trong 7 ngày gần nhất.,,,10,0,"GROUP BY ngày, lọc status và thời gian",Không lọc thời gian,2
+,,,,Q05,5,Nộp file,file,,Nộp wireframe,,Tải lên wireframe màn hình đổi trả (PDF/PNG/drawio).,,,10,2,Phân biệt UI nhân viên và khách,Thiếu trạng thái lỗi,3

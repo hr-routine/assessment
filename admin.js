@@ -64,7 +64,7 @@
   const fmt = iso => iso ? new Date(iso).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' }) : '—';
   const toLocalInput = iso => { if (!iso) return ''; const d = new Date(iso); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
   const fromLocalInput = v => v ? new Date(v).toISOString() : '';
-  const FE_VERSION = '2.9.1';
+  const FE_VERSION = '2.9.2';
   /** Bài tự luận của ứng viên là HTML → chỉ giữ thẻ định dạng của trình soạn thảo; bỏ ảnh, style, form, script, link không phải http(s). */
   const CLEAN_CFG = { ALLOWED_TAGS: ['p', 'br', 'strong', 'b', 'em', 'i', 'u', 's', 'strike', 'h1', 'h2', 'h3', 'ol', 'ul', 'li', 'blockquote', 'pre', 'code', 'a', 'span', 'sub', 'sup'],
     ALLOWED_ATTR: ['href', 'class', 'data-list', 'data-language'], ALLOWED_URI_REGEXP: /^(https?:|mailto:)/i };
@@ -471,15 +471,35 @@
         t.duration_min + ' phút', String(t.question_count), String(t.max_score), t.groups.map(esc).join(', ') || '<span class="sub">chưa gán</span>',
         t.in_progress + ' / ' + t.submitted, t.active ? pill('ACTIVE') : pill('DISABLED'),
         '<div class="actions">' + (can('tests_view', 'tests_manage') ? '<button class="btn xs" data-preview="' + esc(t.test_id) + '">Xem đề</button>' : '') +
+        (can('tests_manage') ? '<button class="btn xs" data-tedit="' + esc(t.test_id) + '">Sửa</button>' : '') +
         (can('tests_manage') ? '<button class="btn xs" data-toggle="' + esc(t.test_id) + '|' + (t.active ? '0' : '1') + '">' + (t.active ? 'Tắt' : 'Bật') + '</button>' : '') + '</div>'])) +
       (can('tests_manage') ? importBlock() : '');
     $$('[data-preview]').forEach(b => b.onclick = () => previewTest(b.dataset.preview));
+    $$('[data-tedit]').forEach(b => b.onclick = () => editTest(r.tests.find(t => t.test_id === b.dataset.tedit)));
     $$('[data-toggle]').forEach(b => b.onclick = async () => {
       const [id, on] = b.dataset.toggle.split('|');
       if (on === '0' && !(await confirmBox('Tắt bài test?', '<p>Ứng viên sẽ không thấy bài này nữa, kể cả người đang làm dở.</p>', 'Tắt', true))) return;
       const x = await call('adminSetTestActive', { test_id: id, active: on === '1' }); if (x.ok) viewTests();
     });
     if (can('tests_manage')) bindImport();
+  }
+
+  function editTest(t) {
+    const chips = [30, 45, 60, 90, 105, 120].map(m => '<button type="button" class="btn xs" data-min="' + m + '">' + m + ' phút</button>').join('');
+    modal('Sửa bài test ' + t.test_id,
+      '<label>Tên bài test *<input id="t-name" maxlength="150" value="' + esc(t.test_name) + '"></label>' +
+      '<label>Thời lượng làm bài (phút) *<input id="t-dur" type="number" min="5" max="600" step="1" value="' + esc(t.duration_min) + '"></label>' +
+      '<div class="actions" style="margin:-4px 0 10px">' + chips + '</div>' +
+      '<label>Hướng dẫn (hiện trước khi ứng viên bấm Bắt đầu)<textarea id="t-ins" rows="8" maxlength="5000">' + esc(t.instructions) + '</textarea></label>' +
+      '<p class="sub">Thời lượng mới áp dụng cho ứng viên <b>bắt đầu sau khi lưu</b>.' +
+      (t.in_progress ? ' Hiện có <b>' + t.in_progress + ' người đang làm</b> bài này: họ giữ hạn nộp cũ; dùng nút <b>Gia hạn</b> ở trang Tổng quan nếu cần cộng thêm giờ.' : '') +
+      ' Nếu hướng dẫn có ghi số phút, nhớ sửa cho khớp. Import lại file đề sẽ ghi đè các thông tin này.</p><div class="error" id="t-err"></div>',
+      [{ label: 'Huỷ', value: null }, { label: 'Lưu', kind: 'primary', onClick: async () => {
+        const x = await api('adminSaveTest', { test: { test_id: t.test_id, test_name: $('#t-name').value, duration_min: Number($('#t-dur').value), instructions: $('#t-ins').value } });
+        if (!x.ok) { $('#t-err').textContent = errText(x); return false; }
+        toast('Đã lưu bài test', 'ok'); viewTests();
+      } }], 'md');
+    $$('[data-min]').forEach(b => b.onclick = () => { $('#t-dur').value = b.dataset.min; });
   }
 
   function importBlock() {
