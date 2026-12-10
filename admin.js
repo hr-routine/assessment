@@ -64,7 +64,7 @@
   const fmt = iso => iso ? new Date(iso).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' }) : '—';
   const toLocalInput = iso => { if (!iso) return ''; const d = new Date(iso); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
   const fromLocalInput = v => v ? new Date(v).toISOString() : '';
-  const FE_VERSION = '2.9.2';
+  const FE_VERSION = '2.9.3';
   /** Bài tự luận của ứng viên là HTML → chỉ giữ thẻ định dạng của trình soạn thảo; bỏ ảnh, style, form, script, link không phải http(s). */
   const CLEAN_CFG = { ALLOWED_TAGS: ['p', 'br', 'strong', 'b', 'em', 'i', 'u', 's', 'strike', 'h1', 'h2', 'h3', 'ol', 'ul', 'li', 'blockquote', 'pre', 'code', 'a', 'span', 'sub', 'sup'],
     ALLOWED_ATTR: ['href', 'class', 'data-list', 'data-language'], ALLOWED_URI_REGEXP: /^(https?:|mailto:)/i };
@@ -247,11 +247,11 @@
   async function viewDashboard() {
     const r = await call('adminDashboard'); if (!r.ok) return;
     const s = r.stats;
-    const stat = (k, v, hl) => '<div class="stat' + (hl ? ' hl' : '') + '"><div class="k">' + k + '</div><div class="v">' + v + '</div></div>';
+    const stat = (k, v, hl, tip) => '<div class="stat' + (hl ? ' hl' : '') + '" title="' + esc(tip || k) + '"><div class="k">' + k + '</div><div class="v">' + v + '</div></div>';
     $('#panel').innerHTML = '<div class="panel-head"><h1>Tổng quan</h1></div>' +
       '<div class="stats">' + stat('Cần chấm', s.to_grade, s.to_grade > 0) + stat('Đang làm bài', s.in_progress) + stat('Đã nộp', s.submitted) +
-      stat('Ứng viên hoạt động', s.active_candidates + '/' + s.candidates) + stat('Tài khoản bị khoá', s.locked_candidates, s.locked_candidates > 0) +
-      stat('Bài test đang mở', s.tests) + stat('Nhóm bài test', s.groups) + '</div>' +
+      stat('Ứng viên', s.active_candidates + '<small> / ' + s.candidates + '</small>', false, 'Ứng viên đang hoạt động / tổng số') + stat('Bị khoá', s.locked_candidates, s.locked_candidates > 0, 'Tài khoản ứng viên bị khoá') +
+      stat('Bài test', s.tests, false, 'Bài test đang mở') + stat('Nhóm', s.groups, false, 'Nhóm bài test') + '</div>' +
       '<h2>Bài chờ chấm</h2>' + table(['Ứng viên', 'Bài test', 'Nộp lúc', 'Điểm tự động', ''], r.to_grade.map(x => [
         esc(x.full_name) + '<div class="sub">' + esc(x.candidate_id) + '</div>', esc(x.test_name), fmt(x.submitted_at),
         (x.auto_score == null ? 0 : x.auto_score) + ' / ' + (x.max_score == null ? '—' : x.max_score),
@@ -297,7 +297,7 @@
     $('#cand-table').innerHTML = table(['Ứng viên', 'Nhóm', 'Khung giờ làm bài', 'Tài khoản', 'Bài test', ''], list.map(c => [
       '<b>' + esc(c.full_name) + '</b><div class="sub">' + esc(c.candidate_id) + ' · ' + esc(c.username) + (c.email ? ' · ' + esc(c.email) : '') + '</div>',
       esc(c.group_name || c.group_id),
-      '<div class="small">' + fmt(c.open_from) + '<br>→ ' + fmt(c.open_until) + '</div>',
+      (c.open_from || c.open_until ? '<div class="small">' + (c.open_from ? fmt(c.open_from) : 'Ngay') + '<br>→ ' + (c.open_until ? fmt(c.open_until) : 'không giới hạn') + '</div>' : '<span class="sub">Không giới hạn</span>'),
       pill(c.status) + (c.failed_logins ? '<div class="sub">sai MK ' + c.failed_logins + ' lần</div>' : ''),
       c.attempts.map(a => '<button class="chip" data-att="' + esc(c.candidate_id) + '|' + esc(a.test_id) + '">' + esc(a.test_id) + ' ' + pill(a.status) +
         (a.status === 'SUBMITTED' ? ' <b>' + (a.total_score == null ? 0 : a.total_score) + '/' + (a.max_score == null ? '?' : a.max_score) + '</b>' + (a.graded ? ' ✓' : '') : '') + '</button>').join(''),
@@ -317,17 +317,21 @@
     if (!A.groups.length) { toast('Chưa có nhóm bài test. Hãy tạo nhóm trước.', 'err'); location.hash = '#groups'; return; }
     const isNew = !c; c = c || {};
     const body = '<div class="form-grid">' +
+      '<div class="form-sep" style="border:0;margin-top:12px">Thông tin ứng viên</div>' +
       '<label class="full">Họ tên *<input id="c-name" value="' + esc(c.full_name) + '"></label>' +
       '<label>Email<input id="c-email" type="email" value="' + esc(c.email) + '"></label>' +
-      '<label>Điện thoại<input id="c-phone" value="' + esc(c.phone) + '"></label>' +
-      '<label>Tên đăng nhập *<input id="c-user" value="' + esc(c.username) + '" placeholder="vd: ba.nguyenvana"></label>' +
+      '<label>Điện thoại<input id="c-phone" inputmode="tel" value="' + esc(c.phone) + '"></label>' +
+      '<div class="form-sep">Tài khoản &amp; bài test</div>' +
+      '<label>Tên đăng nhập *<input id="c-user" value="' + esc(c.username) + '" placeholder="vd: ba.nguyenvana" autocomplete="off"><span class="help">a-z, 0-9, dấu . _ -</span></label>' +
       '<label>Nhóm bài test *<select id="c-group">' + A.groups.filter(g => g.active || g.group_id === c.group_id).map(g =>
         '<option value="' + esc(g.group_id) + '"' + (g.group_id === c.group_id ? ' selected' : '') + '>' + esc(g.group_name) + ' (' + g.tests.map(t => esc(t.test_id)).join(', ') + ')</option>').join('') + '</select></label>' +
-      '<label>Mở từ<input id="c-from" type="datetime-local" value="' + toLocalInput(c.open_from) + '"></label>' +
+      '<div class="form-sep">Khung thời gian được làm bài</div>' +
+      '<label>Mở từ<input id="c-from" type="datetime-local" value="' + toLocalInput(c.open_from) + '"><span class="help">Để trống = mở ngay</span></label>' +
       '<label>Hạn chót (bắt đầu &amp; nộp)<input id="c-until" type="datetime-local" value="' + toLocalInput(c.open_until) + '">' +
-      '<div class="presets"><button type="button" class="btn xs" data-plus="1">+1 ngày</button><button type="button" class="btn xs" data-plus="3">+3 ngày</button><button type="button" class="btn xs" data-plus="7">+7 ngày</button></div></label>' +
-      '<label class="full">Ghi chú nội bộ<textarea class="inp" id="c-notes">' + esc(c.notes) + '</textarea></label></div>' +
-      '<p class="sub">Để trống "Mở từ" = mở ngay. Để trống "Hạn chót" = không giới hạn. Mỗi bài test vẫn tự nộp khi hết thời lượng; nếu hạn chót đến sớm hơn thì nộp theo hạn chót.</p>' +
+      '<div class="presets"><button type="button" class="btn" data-plus="1">+1 ngày</button><button type="button" class="btn" data-plus="3">+3 ngày</button><button type="button" class="btn" data-plus="7">+7 ngày</button></div></label>' +
+      '<span class="help full">Để trống "Hạn chót" = không giới hạn. Bài tự nộp khi hết thời lượng của bài test, hoặc khi tới hạn chót nếu đến trước.</span>' +
+      '<div class="form-sep">Ghi chú</div>' +
+      '<label class="full" style="margin-top:6px">Ghi chú nội bộ<textarea class="inp" id="c-notes" rows="3" placeholder="Chỉ quản trị viên thấy">' + esc(c.notes) + '</textarea></label></div>' +
       '<div class="error" id="c-err"></div>';
     const p = modal(isNew ? 'Thêm ứng viên' : 'Sửa ứng viên ' + c.candidate_id, body, [{ label: 'Huỷ', value: null }, {
       label: isNew ? 'Tạo & cấp mật khẩu' : 'Lưu', kind: 'primary', onClick: async () => {
@@ -485,21 +489,25 @@
   }
 
   function editTest(t) {
-    const chips = [30, 45, 60, 90, 105, 120].map(m => '<button type="button" class="btn xs" data-min="' + m + '">' + m + ' phút</button>').join('');
+    const chips = [30, 45, 60, 90, 105, 120].map(m => '<button type="button" class="btn' + (m === t.duration_min ? ' on' : '') + '" data-min="' + m + '">' + m + '</button>').join('');
     modal('Sửa bài test ' + t.test_id,
       '<label>Tên bài test *<input id="t-name" maxlength="150" value="' + esc(t.test_name) + '"></label>' +
-      '<label>Thời lượng làm bài (phút) *<input id="t-dur" type="number" min="5" max="600" step="1" value="' + esc(t.duration_min) + '"></label>' +
-      '<div class="actions" style="margin:-4px 0 10px">' + chips + '</div>' +
-      '<label>Hướng dẫn (hiện trước khi ứng viên bấm Bắt đầu)<textarea id="t-ins" rows="8" maxlength="5000">' + esc(t.instructions) + '</textarea></label>' +
-      '<p class="sub">Thời lượng mới áp dụng cho ứng viên <b>bắt đầu sau khi lưu</b>.' +
-      (t.in_progress ? ' Hiện có <b>' + t.in_progress + ' người đang làm</b> bài này: họ giữ hạn nộp cũ; dùng nút <b>Gia hạn</b> ở trang Tổng quan nếu cần cộng thêm giờ.' : '') +
-      ' Nếu hướng dẫn có ghi số phút, nhớ sửa cho khớp. Import lại file đề sẽ ghi đè các thông tin này.</p><div class="error" id="t-err"></div>',
+      '<label>Thời lượng làm bài *</label>' +
+      '<div class="with-unit" style="max-width:200px"><input id="t-dur" type="number" min="5" max="600" step="1" value="' + esc(t.duration_min) + '" aria-label="Thời lượng (phút)"><span class="unit">phút</span></div>' +
+      '<div class="quick" aria-label="Chọn nhanh (phút)">' + chips + '</div>' +
+      '<span class="help">Tính từ lúc ứng viên bấm Bắt đầu. Áp dụng cho người <b>bắt đầu sau khi lưu</b>' +
+      (t.in_progress ? '; <b>' + t.in_progress + ' người đang làm</b> giữ hạn nộp cũ (dùng <b>Gia hạn</b> ở Tổng quan nếu cần)' : '') + '.</span>' +
+      '<label>Hướng dẫn làm bài<textarea id="t-ins" rows="9" maxlength="5000">' + esc(t.instructions) + '</textarea>' +
+      '<span class="help">Hiện ở màn hình trước khi ứng viên bấm Bắt đầu. Hỗ trợ gạch đầu dòng (-), **in đậm**. Nếu có ghi số phút, nhớ sửa cho khớp.</span></label>' +
+      '<p class="notice" style="margin-top:16px">Import lại file đề sẽ ghi đè tên, thời lượng và hướng dẫn theo nội dung file.</p><div class="error" id="t-err"></div>',
       [{ label: 'Huỷ', value: null }, { label: 'Lưu', kind: 'primary', onClick: async () => {
         const x = await api('adminSaveTest', { test: { test_id: t.test_id, test_name: $('#t-name').value, duration_min: Number($('#t-dur').value), instructions: $('#t-ins').value } });
         if (!x.ok) { $('#t-err').textContent = errText(x); return false; }
         toast('Đã lưu bài test', 'ok'); viewTests();
       } }], 'md');
-    $$('[data-min]').forEach(b => b.onclick = () => { $('#t-dur').value = b.dataset.min; });
+    const markChip = () => $$('[data-min]').forEach(b => b.classList.toggle('on', b.dataset.min === $('#t-dur').value));
+    $$('[data-min]').forEach(b => b.onclick = () => { $('#t-dur').value = b.dataset.min; markChip(); });
+    $('#t-dur').oninput = markChip;
   }
 
   function importBlock() {

@@ -283,7 +283,8 @@
   }
 
   function buildNav() {
-    const nav = $('#qnav'); nav.innerHTML = '';
+    const nav = $('#qnav');
+    nav.innerHTML = '<div class="nav-progress"><div class="np-row"><span>Đã trả lời</span><b id="np-count"></b></div><div class="np-bar"><i id="np-fill"></i></div></div>';
     let lastSection = null;
     S.data.questions.forEach((q, i) => {
       if (q.section && q.section !== lastSection) {
@@ -309,11 +310,15 @@
   }
 
   function refreshNav() {
+    let done = 0;
     document.querySelectorAll('.nav-item').forEach(b => {
       const q = S.data.questions[+b.dataset.i];
-      b.classList.toggle('done', isAnswered(q));
+      const a = isAnswered(q); if (a) done++;
+      b.classList.toggle('done', a);
       b.classList.toggle('active', +b.dataset.i === S.current);
     });
+    const total = S.data.questions.length, c = $('#np-count'), f = $('#np-fill');
+    if (c) { c.textContent = done + ' / ' + total; f.style.width = (total ? Math.round(done * 100 / total) : 0) + '%'; }
   }
 
   function goTo(i) {
