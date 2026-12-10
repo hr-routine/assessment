@@ -1,6 +1,8 @@
 /* Routine – Trang quản trị bài test (GitHub Pages) */
 (function () {
   'use strict';
+  // Chống nhúng trang vào iframe của site khác (clickjacking) – GitHub Pages không đặt được header X-Frame-Options
+  if (window.top !== window.self) { document.documentElement.style.display = 'none'; try { window.top.location = window.self.location.href; } catch (e) {} return; }
 
   const CFG = window.APP_CONFIG || {};
   const $ = (s, el) => (el || document).querySelector(s);
@@ -11,6 +13,7 @@
   const ERR = {
     INVALID_CREDENTIALS: 'Sai tên đăng nhập hoặc mật khẩu.',
     ACCOUNT_LOCKED: 'Tài khoản đã bị khoá. Liên hệ quản trị viên hoặc chủ Google Sheet.',
+    TEMP_LOCKED: 'Nhập sai mật khẩu quá nhiều lần. Thử lại sau 15 phút hoặc nhờ quản trị viên cấp lại mật khẩu.',
     ACCOUNT_DISABLED: 'Tài khoản đã bị vô hiệu hoá.',
     SESSION_EXPIRED: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.',
     MUST_CHANGE_PASSWORD: 'Bạn cần đổi mật khẩu trước khi tiếp tục.',
@@ -21,7 +24,8 @@
     TEST_IN_USE: 'Có ứng viên đang làm bài test này, chưa import đè được',
     BAD_INPUT: 'Dữ liệu chưa hợp lệ',
     NETWORK: 'Không kết nối được máy chủ.',
-    SERVER_ERROR: 'Máy chủ gặp lỗi. Thử lại sau.'
+    SERVER_ERROR: 'Máy chủ gặp lỗi. Thử lại sau.',
+    BUSY: 'Máy chủ đang bận (nhiều người thao tác cùng lúc). Thử lại sau vài giây.'
   };
   const errText = r => (ERR[r.error] || ('Lỗi: ' + r.error)) + (r.detail ? ': ' + r.detail : '');
 
@@ -60,7 +64,30 @@
   const fmt = iso => iso ? new Date(iso).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' }) : '—';
   const toLocalInput = iso => { if (!iso) return ''; const d = new Date(iso); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
   const fromLocalInput = v => v ? new Date(v).toISOString() : '';
+  const FE_VERSION = '2.9.0';
+  /** Bài tự luận của ứng viên là HTML → chỉ giữ thẻ định dạng của trình soạn thảo; bỏ ảnh, style, form, script, link không phải http(s). */
+  const CLEAN_CFG = { ALLOWED_TAGS: ['p', 'br', 'strong', 'b', 'em', 'i', 'u', 's', 'strike', 'h1', 'h2', 'h3', 'ol', 'ul', 'li', 'blockquote', 'pre', 'code', 'a', 'span', 'sub', 'sup'],
+    ALLOWED_ATTR: ['href', 'class', 'data-list', 'data-language'], ALLOWED_URI_REGEXP: /^(https?:|mailto:)/i };
+  const cleanHtml = html => {
+    if (!window.DOMPurify) return esc(html);
+    const out = DOMPurify.sanitize(html, CLEAN_CFG);
+    const box = document.createElement('div'); box.innerHTML = out;
+    box.querySelectorAll('a').forEach(a => { a.target = '_blank'; a.rel = 'noopener noreferrer nofollow'; });
+    return box.innerHTML;
+  };
+  /** Thư viện đọc Excel (~0,9 MB) chỉ tải khi cần import file .xlsx. */
+  let xlsxLoading = null;
+  const loadXlsx = () => window.XLSX ? Promise.resolve() : (xlsxLoading = xlsxLoading || new Promise(res => {
+    const sc = document.createElement('script'); sc.src = 'vendor/xlsx/xlsx.full.min.js'; sc.onload = sc.onerror = () => res(); document.head.appendChild(sc);
+  }));
   const isAdmin = () => A.me && A.me.role === 'ADMIN';
+  /** Có ít nhất 1 trong các quyền (ADMIN luôn có toàn quyền). */
+  const can = (...ps) => !!A.me && (A.me.role === 'ADMIN' || ps.some(p => (A.me.perms || []).indexOf(p) >= 0));
+  const ROLE_LABEL = { ADMIN: 'Quản trị viên', HR: 'Tuyển dụng', GRADER: 'Người chấm' };
+  /** Trang → quyền cần có ('ADMIN' = chỉ quản trị viên). */
+  const PAGE_PERM = { candidates: ['candidates_view', 'grade'], grade: ['candidates_view', 'grade'], tests: ['tests_view', 'tests_manage'],
+    logs: ['logs_view'], admins: 'ADMIN', settings: 'ADMIN' };
+  const pageAllowed = page => { const need = PAGE_PERM[page]; return !need || (need === 'ADMIN' ? isAdmin() : can(...need)); };
   const LEVEL = { 1: 'Cơ bản', 2: 'Nâng cao', 3: 'Chuyên sâu' };
   const lvlTag = l => '<span class="lvl l' + (l || 1) + '">' + LEVEL[l || 1] + '</span>';
   const STATUS = { NEW: 'Chưa làm', IN_PROGRESS: 'Đang làm', SUBMITTED: 'Đã nộp', ACTIVE: 'Hoạt động', LOCKED: 'Bị khoá', DISABLED: 'Vô hiệu' };
@@ -155,8 +182,9 @@
 
   function afterAuth() {
     if (A.me.must_change_pw) { showView('changepw'); return; }
-    $('#me-label').textContent = A.me.full_name + ' · ' + (A.me.role === 'ADMIN' ? 'Quản trị viên' : 'Người chấm');
-    $$('[data-role]').forEach(el => el.classList.toggle('hidden', el.dataset.role !== A.me.role));
+    $('#me-label').textContent = A.me.full_name + ' · ' + (A.me.role_label || ROLE_LABEL[A.me.role] || A.me.role);
+    $$('.side [data-nav]').forEach(el => el.classList.toggle('hidden', !pageAllowed(el.dataset.nav)));
+    renderVersion();
     showView('shell');
     route();
   }
@@ -207,10 +235,10 @@
   function route() {
     const parts = (location.hash.replace(/^#/, '') || 'dashboard').split('/').map(decodeURIComponent);
     let page = parts[0];
-    if ((page === 'admins' || page === 'logs') && !isAdmin()) page = 'dashboard';
+    if (!pageAllowed(page)) page = 'dashboard';
     $$('.side a').forEach(a => a.classList.toggle('active', a.dataset.nav === (page === 'grade' ? 'candidates' : page)));
     const fn = { dashboard: viewDashboard, candidates: viewCandidates, groups: viewGroups, tests: viewTests,
-      admins: viewAdmins, logs: viewLogs, grade: () => viewGrade(parts[1], parts[2]) }[page] || viewDashboard;
+      admins: viewAdmins, logs: viewLogs, settings: viewSettings, grade: () => viewGrade(parts[1], parts[2]) }[page] || viewDashboard;
     $('#panel').innerHTML = '<p class="muted">Đang tải…</p>';
     fn();
   }
@@ -227,10 +255,10 @@
       '<h2>Bài chờ chấm</h2>' + table(['Ứng viên', 'Bài test', 'Nộp lúc', 'Điểm tự động', ''], r.to_grade.map(x => [
         esc(x.full_name) + '<div class="sub">' + esc(x.candidate_id) + '</div>', esc(x.test_name), fmt(x.submitted_at),
         (x.auto_score == null ? 0 : x.auto_score) + ' / ' + (x.max_score == null ? '—' : x.max_score),
-        '<a class="btn xs primary" href="#grade/' + encodeURIComponent(x.candidate_id) + '/' + encodeURIComponent(x.test_id) + '">Chấm bài</a>'])) +
+        (can('candidates_view', 'grade') ? '<a class="btn xs primary" href="#grade/' + encodeURIComponent(x.candidate_id) + '/' + encodeURIComponent(x.test_id) + '">' + (can('grade') ? 'Chấm bài' : 'Xem bài') + '</a>' : '')])) +
       '<h2>Đang làm bài</h2>' + table(['Ứng viên', 'Bài test', 'Bắt đầu', 'Hạn nộp', 'Rời tab', ''], r.in_progress.map(x => [
         esc(x.full_name), esc(x.test_name), fmt(x.started_at), fmt(x.deadline_at), String(x.tab_switch_count || 0),
-        isAdmin() ? '<button class="btn xs" data-extend="' + esc(x.candidate_id) + '|' + esc(x.test_id) + '">Gia hạn</button>' : '']));
+        can('attempts_manage') ? '<button class="btn xs" data-extend="' + esc(x.candidate_id) + '|' + esc(x.test_id) + '">Gia hạn</button>' : '']));
     $$('[data-extend]').forEach(b => b.onclick = () => extendAttempt(...b.dataset.extend.split('|')).then(ok => ok && viewDashboard()));
   }
 
@@ -250,13 +278,13 @@
     if (!r.ok) return;
     A.candidates = r.candidates;
     $('#panel').innerHTML = '<div class="panel-head"><h1>Ứng viên</h1>' +
-      (isAdmin() ? '<button class="btn primary" id="btn-new-cand">+ Thêm ứng viên</button>' : '') + '</div>' +
+      (can('candidates_edit') ? '<button class="btn primary" id="btn-new-cand">+ Thêm ứng viên</button>' : '') + '</div>' +
       '<div class="toolbar" style="margin-bottom:12px"><input id="f-q" placeholder="Tìm tên, username, email…">' +
       '<select id="f-group"><option value="">Tất cả nhóm</option>' + A.groups.map(g => '<option value="' + esc(g.group_id) + '">' + esc(g.group_name) + '</option>').join('') + '</select>' +
       '<select id="f-status"><option value="">Mọi trạng thái</option><option value="ACTIVE">Hoạt động</option><option value="LOCKED">Bị khoá</option><option value="DISABLED">Vô hiệu</option><option value="TO_GRADE">Có bài chờ chấm</option></select></div>' +
       '<div id="cand-table"></div>';
     ['#f-q', '#f-group', '#f-status'].forEach(s => $(s).addEventListener('input', renderCandTable));
-    if (isAdmin()) $('#btn-new-cand').onclick = () => editCandidate(null);
+    if (can('candidates_edit')) $('#btn-new-cand').onclick = () => editCandidate(null);
     renderCandTable();
   }
 
@@ -273,7 +301,7 @@
       pill(c.status) + (c.failed_logins ? '<div class="sub">sai MK ' + c.failed_logins + ' lần</div>' : ''),
       c.attempts.map(a => '<button class="chip" data-att="' + esc(c.candidate_id) + '|' + esc(a.test_id) + '">' + esc(a.test_id) + ' ' + pill(a.status) +
         (a.status === 'SUBMITTED' ? ' <b>' + (a.total_score == null ? 0 : a.total_score) + '/' + (a.max_score == null ? '?' : a.max_score) + '</b>' + (a.graded ? ' ✓' : '') : '') + '</button>').join(''),
-      isAdmin() ? '<div class="actions"><button class="btn xs" data-edit="' + esc(c.candidate_id) + '">Sửa</button>' +
+      can('candidates_edit') ? '<div class="actions"><button class="btn xs" data-edit="' + esc(c.candidate_id) + '">Sửa</button>' +
         '<button class="btn xs" data-pw="' + esc(c.candidate_id) + '">Cấp lại MK</button>' +
         (c.status === 'DISABLED' || c.status === 'LOCKED'
           ? '<button class="btn xs" data-status="' + esc(c.candidate_id) + '|ACTIVE">' + (c.status === 'LOCKED' ? 'Mở khoá' : 'Kích hoạt') + '</button>'
@@ -354,8 +382,8 @@
       (a.status !== 'NEW' ? '<p class="small">Bắt đầu: ' + fmt(a.started_at) + '<br>Hạn nộp: ' + fmt(a.deadline_at) + '<br>Nộp: ' + fmt(a.submitted_at) +
         '<br>Rời tab: ' + (a.tab_switch_count || 0) + ' lần' + (a.status === 'SUBMITTED' ? '<br>Điểm: ' + (a.total_score || 0) + '/' + a.max_score + (a.graded ? ' (đã chấm)' : ' (chưa chấm xong)') : '') + '</p>' : '<p class="muted">Ứng viên chưa bắt đầu bài này.</p>');
     const btns = [{ label: 'Đóng', value: null }];
-    if (isAdmin() && a.status !== 'NEW') btns.push({ label: 'Cho làm lại từ đầu', kind: 'ghost danger', value: 'reset' });
-    if (isAdmin() && a.status === 'IN_PROGRESS') btns.push({ label: 'Gia hạn', kind: 'ghost', value: 'extend' });
+    if (can('attempts_manage') && a.status !== 'NEW') btns.push({ label: 'Cho làm lại từ đầu', kind: 'ghost danger', value: 'reset' });
+    if (can('attempts_manage') && a.status === 'IN_PROGRESS') btns.push({ label: 'Gia hạn', kind: 'ghost', value: 'extend' });
     if (a.status !== 'NEW') btns.push({ label: a.status === 'SUBMITTED' ? 'Xem & chấm bài' : 'Xem bài đang làm', kind: 'primary', value: 'grade' });
     const v = await modal('Lượt làm bài', info, btns, 'md');
     if (v === 'grade') location.hash = '#grade/' + encodeURIComponent(cid) + '/' + encodeURIComponent(tid);
@@ -378,14 +406,14 @@
   /* ------------------------------ groups ------------------------------ */
   async function viewGroups() {
     await loadRefs();
-    $('#panel').innerHTML = '<div class="panel-head"><h1>Nhóm bài test</h1>' + (isAdmin() ? '<button class="btn primary" id="btn-new-group">+ Tạo nhóm</button>' : '') + '</div>' +
+    $('#panel').innerHTML = '<div class="panel-head"><h1>Nhóm bài test</h1>' + (can('groups_edit') ? '<button class="btn primary" id="btn-new-group">+ Tạo nhóm</button>' : '') + '</div>' +
       '<p class="muted small">Ứng viên được gán vào 1 nhóm và chỉ thấy các bài test trong nhóm đó, theo đúng thứ tự.</p>' +
       table(['Mã nhóm', 'Tên nhóm', 'Bài test (theo thứ tự)', 'Ứng viên', 'Trạng thái', ''], A.groups.map(g => [
         '<span class="mono">' + esc(g.group_id) + '</span>', esc(g.group_name) + (g.description ? '<div class="sub">' + esc(g.description) + '</div>' : ''),
         g.tests.map((t, i) => (i + 1) + '. ' + esc(t.test_name) + ' <span class="sub">(' + esc(t.test_id) + ')</span>' + (t.active ? '' : ' <span class="pill bad">bài test đang tắt</span>')).join('<br>'),
         String(g.candidate_count), g.active ? pill('ACTIVE') : pill('DISABLED'),
-        isAdmin() ? '<button class="btn xs" data-group="' + esc(g.group_id) + '">Sửa</button>' : '']));
-    if (isAdmin()) {
+        can('groups_edit') ? '<button class="btn xs" data-group="' + esc(g.group_id) + '">Sửa</button>' : '']));
+    if (can('groups_edit')) {
       $('#btn-new-group').onclick = () => editGroup(null);
       $$('[data-group]').forEach(b => b.onclick = () => editGroup(A.groups.find(g => g.group_id === b.dataset.group)));
     }
@@ -431,16 +459,16 @@
         '<span class="mono">' + esc(t.test_id) + '</span>', esc(t.test_name) + '<div class="sub">Import ' + fmt(t.imported_at) + '</div>',
         t.duration_min + ' phút', String(t.question_count), String(t.max_score), t.groups.map(esc).join(', ') || '<span class="sub">chưa gán</span>',
         t.in_progress + ' / ' + t.submitted, t.active ? pill('ACTIVE') : pill('DISABLED'),
-        '<div class="actions"><button class="btn xs" data-preview="' + esc(t.test_id) + '">Xem đề</button>' +
-        (isAdmin() ? '<button class="btn xs" data-toggle="' + esc(t.test_id) + '|' + (t.active ? '0' : '1') + '">' + (t.active ? 'Tắt' : 'Bật') + '</button>' : '') + '</div>'])) +
-      (isAdmin() ? importBlock() : '');
+        '<div class="actions">' + (can('tests_view', 'tests_manage') ? '<button class="btn xs" data-preview="' + esc(t.test_id) + '">Xem đề</button>' : '') +
+        (can('tests_manage') ? '<button class="btn xs" data-toggle="' + esc(t.test_id) + '|' + (t.active ? '0' : '1') + '">' + (t.active ? 'Tắt' : 'Bật') + '</button>' : '') + '</div>'])) +
+      (can('tests_manage') ? importBlock() : '');
     $$('[data-preview]').forEach(b => b.onclick = () => previewTest(b.dataset.preview));
     $$('[data-toggle]').forEach(b => b.onclick = async () => {
       const [id, on] = b.dataset.toggle.split('|');
       if (on === '0' && !(await confirmBox('Tắt bài test?', '<p>Ứng viên sẽ không thấy bài này nữa, kể cả người đang làm dở.</p>', 'Tắt', true))) return;
       const x = await call('adminSetTestActive', { test_id: id, active: on === '1' }); if (x.ok) viewTests();
     });
-    if (isAdmin()) bindImport();
+    if (can('tests_manage')) bindImport();
   }
 
   function importBlock() {
@@ -481,6 +509,7 @@
   async function readImportFile(file) {
     const name = file.name.toLowerCase();
     if (name.endsWith('.csv')) return parseCsv(await readAs(file, 'text'));
+    await loadXlsx();
     if (!window.XLSX) throw new Error('Không tải được thư viện đọc Excel. Dùng file .csv hoặc tải lại trang.');
     const wb = XLSX.read(await readAs(file, 'buffer'), { type: 'array' });
     return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '', raw: true });
@@ -544,7 +573,7 @@
   async function viewGrade(cid, tid) {
     const r = await call('adminGetAttempt', { candidate_id: cid, test_id: tid });
     if (!r.ok) { $('#panel').innerHTML = '<p>Không tải được bài làm. <a href="#candidates">Về danh sách ứng viên</a></p>'; return; }
-    const a = r.attempt, canGrade = a.status === 'SUBMITTED';
+    const a = r.attempt, canGrade = a.status === 'SUBMITTED' && can('grade');
     $('#panel').innerHTML = '<div class="panel-head"><h1>Chấm bài</h1><a class="btn ghost sm" href="#candidates">← Ứng viên</a></div>' +
       '<div class="g-head"><div><b style="font-size:17px">' + esc(r.candidate.full_name) + '</b> <span class="sub">' + esc(r.candidate.candidate_id) + ' · ' + esc(r.candidate.username) + '</span>' +
       '<div>' + esc(a.test_name) + ' · ' + pill(a.status) + (a.submit_reason === 'auto_timeout' ? ' <span class="pill warn">tự nộp khi hết giờ</span>' : '') + '</div></div>' +
@@ -563,7 +592,7 @@
           return '<div class="g-opt' + (k ? ' key' : '') + (p && !k ? ' picked wrong' : '') + '">' + (p ? '☑' : '☐') + ' ' + L + '. ' + esc(o) + (k ? ' ✓' : '') + '</div>'; }).join('') +
           '<div class="sub" style="margin-top:6px">Tự động: ' + (it.auto_score == null ? (canGrade ? 0 : '—') : it.auto_score) + ' / ' + it.max_score + (got.length ? '' : ' · không trả lời') + '</div>';
       } else if (it.type === 'text') {
-        ans = it.answer ? (window.DOMPurify ? DOMPurify.sanitize(it.answer) : esc(it.answer)) : '<span class="muted">(trống)</span>';
+        ans = it.answer ? cleanHtml(it.answer) : '<span class="muted">(trống)</span>';
       } else if (it.type === 'code') {
         ans = '<div class="sub">' + esc(it.language) + '</div><pre class="code">' + (it.answer ? esc(it.answer) : '(trống)') + '</pre>';
       } else if (!it.attachments.length) ans = '<span class="muted">(không nộp file)</span>';
@@ -649,10 +678,10 @@
   async function viewAdmins() {
     const r = await call('adminListAdmins'); if (!r.ok) return;
     $('#panel').innerHTML = '<div class="panel-head"><h1>Quản trị viên</h1><button class="btn primary" id="btn-new-admin">+ Thêm tài khoản</button></div>' +
-      '<p class="muted small"><b>Quản trị viên</b>: toàn quyền. <b>Người chấm</b>: xem ứng viên, bài test và chấm bài; không tạo tài khoản, không import.</p>' +
+      '<p class="muted small"><b>Quản trị viên</b>: toàn quyền. Quyền của <b>Tuyển dụng</b> và <b>Người chấm</b> chỉnh ở <a href="#settings">Cấu hình → Phân quyền</a>.</p>' +
       table(['Tài khoản', 'Vai trò', 'Trạng thái', 'Đăng nhập gần nhất', ''], r.admins.map(x => [
         '<b>' + esc(x.full_name) + '</b><div class="sub">' + esc(x.username) + (x.email ? ' · ' + esc(x.email) : '') + (x.admin_id === A.me.admin_id ? ' · (bạn)' : '') + '</div>',
-        x.role === 'ADMIN' ? 'Quản trị viên' : 'Người chấm', pill(x.status) + (x.must_change_pw ? ' <span class="pill warn">chờ đổi MK</span>' : ''), fmt(x.last_login_at),
+        esc(ROLE_LABEL[x.role] || x.role), pill(x.status) + (x.must_change_pw ? ' <span class="pill warn">chờ đổi MK</span>' : ''), fmt(x.last_login_at),
         x.admin_id === A.me.admin_id ? '' : '<div class="actions"><button class="btn xs" data-aedit="' + esc(x.admin_id) + '">Sửa</button><button class="btn xs" data-apw="' + esc(x.admin_id) + '">Cấp lại MK</button>' +
           (x.status === 'ACTIVE' ? '<button class="btn xs danger" data-ast="' + esc(x.admin_id) + '|DISABLED">Vô hiệu</button>' : '<button class="btn xs" data-ast="' + esc(x.admin_id) + '|ACTIVE">Kích hoạt</button>') + '</div>']));
     $('#btn-new-admin').onclick = () => editAdmin(null);
@@ -677,13 +706,110 @@
     const isNew = !x; x = x || { role: 'GRADER' };
     return modal(isNew ? 'Thêm tài khoản quản trị' : 'Sửa tài khoản',
       '<div class="form-grid"><label>Họ tên *<input id="a-name" value="' + esc(x.full_name) + '"></label><label>Email<input id="a-email" value="' + esc(x.email) + '"></label>' +
-      '<label>Tên đăng nhập *<input id="a-user" value="' + esc(x.username) + '"></label><label>Vai trò<select id="a-role"><option value="GRADER"' + (x.role === 'GRADER' ? ' selected' : '') + '>Người chấm</option>' +
-      '<option value="ADMIN"' + (x.role === 'ADMIN' ? ' selected' : '') + '>Quản trị viên</option></select></label></div><div class="error" id="a-err"></div>',
+      '<label>Tên đăng nhập *<input id="a-user" value="' + esc(x.username) + '"></label><label>Vai trò<select id="a-role">' +
+      ['GRADER', 'HR', 'ADMIN'].map(k => '<option value="' + k + '"' + (x.role === k ? ' selected' : '') + '>' + ROLE_LABEL[k] + '</option>').join('') +
+      '</select></label></div><div class="error" id="a-err"></div>',
       [{ label: 'Huỷ', value: null }, { label: isNew ? 'Tạo tài khoản' : 'Lưu', kind: 'primary', onClick: async () => {
         const r = await api('adminSaveAdmin', { admin: { admin_id: x.admin_id, full_name: $('#a-name').value, email: $('#a-email').value, username: $('#a-user').value, role: $('#a-role').value } });
         if (!r.ok) { $('#a-err').textContent = errText(r); return false; }
         if (r.password) setTimeout(() => adminCred(r).then(viewAdmins), 0); else { toast('Đã lưu', 'ok'); viewAdmins(); }
       } }], 'md');
+  }
+
+  /* ------------------------------ cấu hình ------------------------------ */
+  async function viewSettings() {
+    const r = await call('adminGetSettings'); if (!r.ok) return;
+    const sys = r.system;
+    const vRow = (k, v, warn) => '<tr><th>' + k + '</th><td>' + v + (warn ? ' <span class="pill warn">' + warn + '</span>' : '') + '</td></tr>';
+    const mismatch = sys.be_version !== FE_VERSION;
+    const roles = ['HR', 'GRADER'];
+    $('#panel').innerHTML = '<div class="panel-head"><h1>Cấu hình</h1></div>' +
+      // --- thương hiệu
+      '<section class="cfg"><h2>Thương hiệu</h2><p class="muted small">Hiện ở trang đăng nhập, trang làm bài của ứng viên và trang quản trị.</p>' +
+      '<div class="cfg-brand"><div class="logo-box" id="logo-box"></div><div class="cfg-fields">' +
+      '<label>Tên hiển thị<input id="s-brand" maxlength="40" value="' + esc(r.brand_name) + '"></label>' +
+      '<div class="actions"><label class="btn ghost file-btn">Chọn logo…<input type="file" id="s-logo" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden></label>' +
+      '<button class="btn ghost danger" id="s-logo-rm"' + (r.logo ? '' : ' disabled') + '>Bỏ logo</button></div>' +
+      '<p class="muted small">PNG / JPG / WebP / SVG, nên dùng logo nền trong suốt. Ảnh được thu nhỏ còn cao tối đa 120 px trước khi lưu.</p>' +
+      '<div class="actions"><button class="btn primary" id="s-brand-save">Lưu thương hiệu</button></div></div></div></section>' +
+      // --- phân quyền
+      '<section class="cfg"><h2>Phân quyền</h2><p class="muted small"><b>Quản trị viên</b> luôn có toàn quyền, gồm cả quản lý tài khoản quản trị và trang Cấu hình.</p>' +
+      '<div class="tbl"><table class="perm"><thead><tr><th>Quyền</th><th>Quản trị viên</th>' + roles.map(k => '<th>' + esc(r.role_label[k]) + '</th>').join('') + '</tr></thead><tbody>' +
+      Object.keys(r.perm_defs).map(p => '<tr><td>' + esc(r.perm_defs[p]) + '</td><td class="c"><input type="checkbox" checked disabled></td>' +
+        roles.map(k => '<td class="c"><input type="checkbox" data-perm="' + k + '|' + p + '"' + (r.perms[k].indexOf(p) >= 0 ? ' checked' : '') + '></td>').join('') + '</tr>').join('') +
+      '</tbody></table></div><div class="actions"><button class="btn ghost" id="s-perm-default">Khôi phục mặc định</button><button class="btn primary" id="s-perm-save">Lưu phân quyền</button></div>' +
+      '<p class="muted small">Áp dụng ở lần thao tác tiếp theo của người dùng (không cần đăng nhập lại).</p></section>' +
+      // --- phiên bản
+      '<section class="cfg"><h2>Phiên bản</h2><div class="tbl"><table class="kv">' +
+      vRow('Giao diện (GitHub)', '<span class="mono">' + FE_VERSION + '</span>', mismatch ? 'lệch với máy chủ' : '') +
+      vRow('Máy chủ (Apps Script)', '<span class="mono">' + esc(sys.be_version) + '</span>', mismatch ? 'cần cập nhật bên còn lại' : '') +
+      vRow('Cấu trúc dữ liệu', '<span class="mono">' + esc(sys.layout) + '</span>', sys.layout_applied ? '' : 'chưa chạy menu Cài đặt') +
+      vRow('Google Sheet', '<a href="' + esc(sys.spreadsheet.url) + '" target="_blank" rel="noopener">' + esc(sys.spreadsheet.name) + '</a> <span class="sub mono">' + esc(sys.spreadsheet.id) + '</span>') +
+      vRow('API', '<span class="mono small">' + esc(String(CFG.API_URL || '').replace(/^(https:\/\/script\.google\.com\/macros\/s\/.{8}).*(.{6}\/exec)$/, '$1…$2')) + '</span>') +
+      vRow('Trang làm bài', '<a href="' + esc(candidateUrl()) + '" target="_blank" rel="noopener">' + esc(candidateUrl()) + '</a>') +
+      vRow('Múi giờ máy chủ', esc(sys.timezone)) +
+      (r.updated_at ? vRow('Cấu hình sửa lần cuối', fmt(r.updated_at) + ' · ' + esc(r.updated_by)) : '') +
+      '</table></div></section>';
+
+    let logo = r.logo || '';
+    const drawLogo = () => { $('#logo-box').innerHTML = logo ? '<img alt="logo" src="' + esc(logo) + '">' : '<span class="brand">' + esc($('#s-brand').value || 'ROUTINE') + '</span>'; $('#s-logo-rm').disabled = !logo; };
+    drawLogo();
+    $('#s-brand').oninput = () => { if (!logo) drawLogo(); };
+    $('#s-logo').onchange = async e => {
+      const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+      try { logo = await shrinkLogo(f); drawLogo(); toast('Đã nạp logo (' + Math.round(logo.length * 0.75 / 1024) + ' KB). Bấm "Lưu thương hiệu" để áp dụng.', 'ok'); }
+      catch (err) { toast(err.message || 'Không đọc được ảnh', 'err'); }
+    };
+    $('#s-logo-rm').onclick = () => { logo = ''; drawLogo(); };
+    $('#s-brand-save').onclick = async () => {
+      const x = await call('adminSaveSettings', { brand_name: $('#s-brand').value, logo: logo }); if (!x.ok) return;
+      applyBrand({ brand_name: x.brand_name, logo: x.logo }); toast('Đã lưu thương hiệu', 'ok');
+    };
+    const setBoxes = perms => $$('[data-perm]').forEach(c => { const [k, p] = c.dataset.perm.split('|'); c.checked = (perms[k] || []).indexOf(p) >= 0; });
+    $('#s-perm-default').onclick = () => setBoxes(r.default_perms);
+    $('#s-perm-save').onclick = async () => {
+      const perms = { HR: [], GRADER: [] };
+      $$('[data-perm]').forEach(c => { if (c.checked) { const [k, p] = c.dataset.perm.split('|'); perms[k].push(p); } });
+      const x = await call('adminSaveSettings', { perms: perms }); if (x.ok) toast('Đã lưu phân quyền', 'ok');
+    };
+  }
+
+  /** Thu nhỏ logo trên trình duyệt (cao ≤ 120px, rộng ≤ 480px) → data URL WebP/PNG nhỏ gọn. */
+  function shrinkLogo(file) {
+    return new Promise((resolve, reject) => {
+      if (!/^image\/(png|jpeg|webp|svg\+xml)$/.test(file.type)) return reject(new Error('Chỉ nhận PNG, JPG, WebP hoặc SVG'));
+      if (file.size > 5 * 1024 * 1024) return reject(new Error('Ảnh tối đa 5 MB'));
+      const url = URL.createObjectURL(file), img = new Image();
+      img.onload = () => {
+        const k = Math.min(1, 120 / (img.naturalHeight || 120), 480 / (img.naturalWidth || 480));
+        const w = Math.max(1, Math.round((img.naturalWidth || 480) * k)), h = Math.max(1, Math.round((img.naturalHeight || 120) * k));
+        const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+        cv.getContext('2d').drawImage(img, 0, 0, w, h); URL.revokeObjectURL(url);
+        let out = cv.toDataURL('image/webp', 0.9);
+        if (!/^data:image\/webp/.test(out)) out = cv.toDataURL('image/png');
+        if (out.length > 88000) out = cv.toDataURL('image/jpeg', 0.85);
+        if (out.length > 88000) return reject(new Error('Logo quá chi tiết, hãy dùng ảnh đơn giản hơn'));
+        resolve(out);
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Không đọc được ảnh')); };
+      img.src = url;
+    });
+  }
+
+  /* ------------------------------ thương hiệu + phiên bản ------------------------------ */
+  function applyBrand(cfg) {
+    if (!cfg) return;
+    try { localStorage.setItem('rt_brand', JSON.stringify(cfg)); } catch (e) {}
+    $$('.brand').filter(el => !el.closest('#logo-box')).forEach(el => {
+      el.classList.toggle('has-logo', !!cfg.logo);
+      el.innerHTML = cfg.logo ? '<img class="brand-logo" alt="' + esc(cfg.brand_name) + '" src="' + esc(cfg.logo) + '">' : esc(cfg.brand_name || 'ROUTINE');
+    });
+  }
+  function renderVersion() {
+    const el = $('#side-ver'); if (!el || !A.me) return;
+    const be = A.me.be_version;
+    el.innerHTML = 'v' + esc(FE_VERSION) + (be && be !== FE_VERSION ? ' <span class="pill warn" title="Giao diện ' + esc(FE_VERSION) + ' · Máy chủ ' + esc(be) + '">lệch máy chủ ' + esc(be) + '</span>' : '');
+    el.title = 'Giao diện ' + FE_VERSION + ' · Máy chủ ' + (be || '?');
   }
 
   /* ------------------------------ logs ------------------------------ */
@@ -697,8 +823,9 @@
     load();
   }
 
-  // Đánh thức Apps Script ngay khi mở trang (giảm độ trễ khởi động ở thao tác đầu tiên)
-  try { if (CFG.API_URL && !/PASTE_DEPLOYMENT_ID/.test(CFG.API_URL)) fetch(CFG.API_URL, { method: 'GET', mode: 'no-cors', cache: 'no-store' }).catch(() => {}); } catch (e) {}
+  // Logo / tên hiển thị: dùng bản lưu trên máy ngay, cập nhật từ máy chủ chạy ngầm (đồng thời đánh thức Apps Script)
+  try { applyBrand(JSON.parse(localStorage.getItem('rt_brand') || 'null')); } catch (e) {}
+  if (CFG.API_URL && !/PASTE_DEPLOYMENT_ID/.test(CFG.API_URL)) api('publicConfig').then(r => { if (r && r.ok) applyBrand({ brand_name: r.brand_name, logo: r.logo }); });
   /* ------------------------------ boot ------------------------------ */
   (async function boot() {
     if (!CFG.API_URL || /PASTE_DEPLOYMENT_ID/.test(CFG.API_URL)) { $('#login-error').textContent = 'Chưa cấu hình API_URL trong config.js.'; return; }
@@ -709,7 +836,8 @@
     if (cached) { A.me = cached; afterAuth(); }
     const r = await api('adminMe');
     if (!r.ok) return logout(r.error === 'SESSION_EXPIRED' ? '' : errText(r));
-    const changed = !cached || cached.must_change_pw !== r.me.must_change_pw || cached.role !== r.me.role;
+    const changed = !cached || cached.must_change_pw !== r.me.must_change_pw || cached.role !== r.me.role ||
+      JSON.stringify(cached.perms || []) !== JSON.stringify(r.me.perms || []) || cached.be_version !== r.me.be_version;
     A.me = r.me; store.set('rt_admin_me', JSON.stringify(r.me));
     if (changed) afterAuth();
   })();

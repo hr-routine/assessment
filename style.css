@@ -18,6 +18,10 @@ code { font-family: var(--mono); background: var(--soft); padding: 1px 5px; bord
 
 .brand { font-weight: 700; letter-spacing: 0.32em; font-size: 13px; }
 .brand.sm { font-size: 11px; margin-right: 14px; }
+.brand.has-logo { letter-spacing: 0; line-height: 0; }
+.brand-logo { display: block; max-height: 44px; max-width: 220px; object-fit: contain; }
+.brand.sm .brand-logo { max-height: 26px; max-width: 140px; }
+.center .brand.has-logo .brand-logo { margin-bottom: 6px; }
 
 .view.center { min-height: 100%; display: flex; align-items: center; justify-content: center; padding: 24px; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 36px; width: 100%; }

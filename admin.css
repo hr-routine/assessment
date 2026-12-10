@@ -91,3 +91,18 @@ details.ctx summary { cursor: pointer; color: var(--muted); font-size: 13px; mar
 
 .lvl { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 500; vertical-align: middle; }
 .lvl.l1 { background: var(--soft); color: var(--muted); } .lvl.l2 { background: #e8effc; color: #2c4f9e; } .lvl.l3 { background: #f6e6f7; color: #7b2d84; }
+
+/* ---- cấu hình ---- */
+.side { display: flex; flex-direction: column; }
+.side-ver { margin-top: auto; padding: 14px 12px 4px; font-size: 11px; color: var(--muted, #888); }
+.side-ver .pill { font-family: inherit; margin-top: 4px; display: inline-block; }
+.cfg { margin: 0 0 28px; padding-bottom: 8px; border-bottom: 1px solid var(--line, #e5e5e5); }
+.cfg:last-child { border-bottom: 0; }
+.cfg-brand { display: flex; gap: 24px; align-items: flex-start; flex-wrap: wrap; }
+.cfg-fields { flex: 1 1 320px; max-width: 520px; }
+.logo-box { width: 260px; height: 140px; border: 1px dashed var(--line, #ccc); border-radius: 10px; display: flex; align-items: center; justify-content: center;
+  background: repeating-conic-gradient(#f3f3f3 0 25%, #fff 0 50%) 50% / 16px 16px; }
+.logo-box img { max-width: 220px; max-height: 110px; }
+table.perm td.c, table.perm th:not(:first-child) { text-align: center; width: 130px; }
+table.perm input[type=checkbox] { width: 18px; height: 18px; }
+table.kv th { text-align: left; width: 220px; font-weight: 600; white-space: nowrap; }

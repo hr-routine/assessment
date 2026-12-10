@@ -1,12 +1,15 @@
 /* Routine – Bài test tuyển dụng (Frontend, GitHub Pages) */
 (function () {
   'use strict';
+  // Chống nhúng trang vào iframe của site khác (clickjacking) – GitHub Pages không đặt được header X-Frame-Options
+  if (window.top !== window.self) { document.documentElement.style.display = 'none'; try { window.top.location = window.self.location.href; } catch (e) {} return; }
 
   const CFG = window.APP_CONFIG || {};
   const $ = (s, el) => (el || document).querySelector(s);
   const ERR = {
     INVALID_CREDENTIALS: 'Sai tên đăng nhập hoặc mật khẩu.',
-    ACCOUNT_LOCKED: 'Tài khoản đã bị khoá do nhập sai nhiều lần. Vui lòng liên hệ bộ phận tuyển dụng.',
+    ACCOUNT_LOCKED: 'Tài khoản đã bị khoá. Vui lòng liên hệ bộ phận tuyển dụng.',
+    TEMP_LOCKED: 'Nhập sai mật khẩu quá nhiều lần. Vui lòng thử lại sau 15 phút hoặc liên hệ bộ phận tuyển dụng.',
     NOT_OPEN_YET: 'Bài test chưa đến giờ mở.',
     WINDOW_CLOSED: 'Đã hết thời hạn làm bài test.',
     NO_TEST_ASSIGNED: 'Tài khoản chưa được cấp bài test.',
@@ -22,7 +25,8 @@
     ATTACHMENT_NOT_ALLOWED: 'Câu này không cho đính kèm file.',
     ANSWER_TOO_LONG: 'Câu trả lời quá dài.',
     NETWORK: 'Không kết nối được máy chủ. Kiểm tra mạng và thử lại.',
-    SERVER_ERROR: 'Máy chủ gặp lỗi. Vui lòng thử lại.'
+    SERVER_ERROR: 'Máy chủ gặp lỗi. Vui lòng thử lại.',
+    BUSY: 'Máy chủ đang bận, hệ thống sẽ tự thử lại.'
   };
   const errText = (code) => ERR[code] || ('Có lỗi xảy ra (' + code + ').');
 
@@ -123,7 +127,6 @@
     btn.disabled = false; btn.textContent = 'Đăng nhập';
     if (!r.ok) {
       let msg = errText(r.error);
-      if (r.error === 'INVALID_CREDENTIALS' && r.remaining != null) msg += ' Còn ' + r.remaining + ' lần thử.';
       if (r.error === 'NOT_OPEN_YET' && r.open_from) msg += ' Mở lúc ' + new Date(r.open_from).toLocaleString('vi-VN') + '.';
       $('#login-error').textContent = msg;
       return;
@@ -454,7 +457,7 @@
     setStatus('Đang lưu…');
     S.saveChain = S.saveChain.then(async () => {
       let r = await api('save', { question_id: qid, answer: value });
-      if (!r.ok && r.error === 'NETWORK') { await new Promise(x => setTimeout(x, 2000)); r = await api('save', { question_id: qid, answer: value }); }
+      if (!r.ok && (r.error === 'NETWORK' || r.error === 'BUSY')) { await new Promise(x => setTimeout(x, 1000 + Math.random() * 2000)); r = await api('save', { question_id: qid, answer: value }); }
       S.saving--;
       if (r.ok) {
         S.answers[qid] = Object.assign(S.answers[qid] || {}, { answer: value });
@@ -464,7 +467,7 @@
       } else if (r.error === 'ALREADY_SUBMITTED') {
         draft.clear();
         show('done');
-      } else if (r.error === 'NETWORK' || r.error === 'SERVER_ERROR') {
+      } else if (r.error === 'NETWORK' || r.error === 'SERVER_ERROR' || r.error === 'BUSY') {
         if (!S.netErr) toast('Mất kết nối. Bài làm vẫn được giữ trên máy và sẽ tự lưu khi có mạng.', 'err');
         S.netErr = true;
         setStatus('Mất kết nối – đã giữ trên máy, đang thử lưu lại…', 'err');
@@ -568,8 +571,17 @@
     if (inExam() && (Object.keys(S.pending).length || S.saving)) { flushAll(); e.preventDefault(); e.returnValue = ''; }
   });
 
-  // Đánh thức Apps Script ngay khi mở trang (giảm độ trễ khởi động ở thao tác đầu tiên)
-  try { if (CFG.API_URL && !/PASTE_DEPLOYMENT_ID/.test(CFG.API_URL)) fetch(CFG.API_URL, { method: 'GET', mode: 'no-cors', cache: 'no-store' }).catch(() => {}); } catch (e) {}
+  // Logo / tên hiển thị: dùng bản lưu trên máy ngay, cập nhật từ máy chủ chạy ngầm (đồng thời đánh thức Apps Script)
+  function applyBrand(cfg) {
+    if (!cfg) return;
+    try { localStorage.setItem('rt_brand', JSON.stringify(cfg)); } catch (e) {}
+    document.querySelectorAll('.brand').forEach(el => {
+      el.classList.toggle('has-logo', !!cfg.logo);
+      el.innerHTML = cfg.logo ? '<img class="brand-logo" alt="' + esc(cfg.brand_name) + '" src="' + esc(cfg.logo) + '">' : esc(cfg.brand_name || 'ROUTINE');
+    });
+  }
+  try { applyBrand(JSON.parse(localStorage.getItem('rt_brand') || 'null')); } catch (e) {}
+  if (CFG.API_URL && !/PASTE_DEPLOYMENT_ID/.test(CFG.API_URL)) api('publicConfig').then(r => { if (r && r.ok) applyBrand({ brand_name: r.brand_name, logo: r.logo }); });
   /* ---------------- boot ---------------- */
   if (!CFG.API_URL || /PASTE_DEPLOYMENT_ID/.test(CFG.API_URL)) {
     $('#login-error').textContent = 'Chưa cấu hình API_URL trong config.js.';
