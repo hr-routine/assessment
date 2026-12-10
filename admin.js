@@ -64,7 +64,7 @@
   const fmt = iso => iso ? new Date(iso).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' }) : '—';
   const toLocalInput = iso => { if (!iso) return ''; const d = new Date(iso); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
   const fromLocalInput = v => v ? new Date(v).toISOString() : '';
-  const FE_VERSION = '2.12.0';
+  const FE_VERSION = '2.13.0';
   /** Bài tự luận của ứng viên là HTML → chỉ giữ thẻ định dạng của trình soạn thảo; bỏ ảnh, style, form, script, link không phải http(s). */
   const CLEAN_CFG = { ALLOWED_TAGS: ['p', 'br', 'strong', 'b', 'em', 'i', 'u', 's', 'strike', 'h1', 'h2', 'h3', 'ol', 'ul', 'li', 'blockquote', 'pre', 'code', 'a', 'span', 'sub', 'sup'],
     ALLOWED_ATTR: ['href', 'class', 'data-list', 'data-language'], ALLOWED_URI_REGEXP: /^(https?:|mailto:)/i };
@@ -879,6 +879,10 @@
       '<label>ID hoặc link thư mục Google Drive<input id="s-folder" placeholder="https://drive.google.com/drive/folders/… hoặc ID" value="' + esc(r.upload.mode === 'custom' ? r.upload.id : '') + '">' +
       '<span class="help">Chia sẻ thư mục cho tài khoản chủ Apps Script với quyền <b>Người chỉnh sửa</b>. Để trống = dùng thư mục tự tạo. File đã nộp trước đó vẫn ở chỗ cũ.</span></label>' +
       '<div class="actions" style="margin-top:12px"><button class="btn ghost" id="s-folder-check">Kiểm tra</button><button class="btn primary" id="s-folder-save">Lưu thư mục</button></div>' +
+      '<div class="form-grid" style="max-width:560px;margin-top:8px">' +
+      '<label>Tối đa mỗi file<div class="with-unit"><input id="s-file-mb" type="number" min="1" max="' + r.upload_limits.file_mb_cap + '" step="1" value="' + r.upload_limits.file_mb + '"><span class="unit">MB</span></div><span class="help">Tối đa ' + r.upload_limits.file_mb_cap + ' MB (giới hạn kỹ thuật của Apps Script)</span></label>' +
+      '<label>Tổng mỗi ứng viên<div class="with-unit"><input id="s-total-mb" type="number" min="1" max="2000" step="1" value="' + r.upload_limits.total_mb + '"><span class="unit">MB</span></div><span class="help">Cộng mọi file ở mọi bài test</span></label></div>' +
+      '<div class="actions" style="margin-top:12px"><button class="btn primary" id="s-limit-save">Lưu giới hạn dung lượng</button></div>' +
       (r.test_folder_count ? '<p class="sub" style="margin-top:10px">' + r.test_folder_count + ' bài test đang dùng thư mục riêng.</p>' : '') + '</section>' +
       // --- phân quyền
       '<section class="cfg"><h2>Phân quyền</h2><p class="muted small"><b>Quản trị viên</b> luôn có toàn quyền, gồm cả quản lý tài khoản quản trị và trang Cấu hình.</p>' +
@@ -909,6 +913,10 @@
       const v = $('#s-folder').value.trim(); if (!v) return toast('Để trống = dùng thư mục tự tạo', 'ok');
       const x = await api('adminCheckFolder', { folder: v });
       if (x.ok) toast('Mở được: ' + x.name, 'ok'); else toast(errText(x), 'err');
+    };
+    $('#s-limit-save').onclick = async () => {
+      const x = await call('adminSaveSettings', { upload_limits: { file_mb: Number($('#s-file-mb').value), total_mb: Number($('#s-total-mb').value) } }); if (!x.ok) return;
+      toast('Đã lưu: ' + x.upload_limits.file_mb + ' MB/file, tổng ' + x.upload_limits.total_mb + ' MB/ứng viên', 'ok');
     };
     $('#s-folder-save').onclick = async () => {
       const x = await call('adminSaveSettings', { upload_folder: $('#s-folder').value.trim() }); if (!x.ok) return;

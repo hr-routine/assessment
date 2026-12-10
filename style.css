@@ -125,6 +125,10 @@ a:hover { color: #000; }
 
 .q-files { margin-top: 16px; background: #fff; border: 1px dashed #cfccc4; border-radius: var(--radius); padding: 14px 16px; }
 .files-head { font-size: 14px; margin-bottom: 8px; }
+.quota { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); margin: 0 0 10px; }
+.quota .q-bar { flex: 0 0 140px; height: 5px; background: var(--soft); border-radius: 99px; overflow: hidden; }
+.quota .q-bar i { display: block; height: 100%; width: 0; background: var(--ink); border-radius: 99px; transition: width .3s; }
+.quota.warn .q-bar i { background: var(--warn); } .quota.warn .q-txt { color: var(--warn); }
 .file-list { list-style: none; padding: 0; margin: 0 0 10px; font-size: 14px; }
 .file-list li { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--soft); }
 .file-btn { margin: 0; font-size: 14px; }

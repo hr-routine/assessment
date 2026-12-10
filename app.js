@@ -21,6 +21,7 @@
     FORBIDDEN_QUESTION: 'Câu hỏi không thuộc bài test.',
     FILE_TYPE_NOT_ALLOWED: 'Định dạng file không được phép.',
     FILE_TOO_LARGE: 'File vượt dung lượng cho phép.',
+    QUOTA_EXCEEDED: 'Đã vượt tổng dung lượng file được phép nộp. Hãy xoá bớt file hoặc nén nhỏ lại.',
     TOO_MANY_FILES: 'Đã đủ số file cho phép ở câu này.',
     ATTACHMENT_NOT_ALLOWED: 'Câu này không cho đính kèm file.',
     ANSWER_TOO_LONG: 'Câu trả lời quá dài.',
@@ -410,6 +411,7 @@
     const lim = S.data.limits;
     host.innerHTML = '<div class="files-head"><b>File đính kèm</b> <span class="muted">(tối đa ' + q.allow_attachment +
       ' file · ' + lim.max_file_mb + ' MB/file · ' + lim.allowed_ext.join(', ') + ')</span></div>' +
+      '<div class="quota"><div class="q-bar"><i></i></div><span class="q-txt"></span></div>' +
       '<ul class="file-list"></ul><label class="btn ghost file-btn">+ Thêm file<input type="file" multiple hidden></label>';
     renderFiles(q, host);
     $('input[type=file]', host).addEventListener('change', async e => {
@@ -418,7 +420,21 @@
     });
   }
 
+  const mb = b => (b / 1048576).toFixed(b < 10485760 ? 1 : 0).replace('.', ',');
+  /** Thanh dung lượng: tổng file đã nộp của ứng viên / giới hạn (mọi câu, mọi bài). */
+  function renderQuota(scope) {
+    const lim = S.data && S.data.limits; if (!lim || !lim.total_mb) return;
+    const used = lim.used_bytes || 0, total = lim.total_mb * 1048576, pct = Math.min(100, Math.round(used * 100 / total));
+    const els = Array.from(document.querySelectorAll('.quota'));
+    if (scope && scope.querySelector('.quota') && els.indexOf(scope.querySelector('.quota')) < 0) els.push(scope.querySelector('.quota'));   // câu chưa gắn vào trang
+    els.forEach(el => {
+      el.querySelector('i').style.width = pct + '%';
+      el.classList.toggle('warn', pct >= 80);
+      el.querySelector('.q-txt').textContent = 'Đã dùng ' + mb(used) + ' / ' + lim.total_mb + ' MB';
+    });
+  }
   function renderFiles(q, host) {
+    renderQuota(host);
     const list = (S.answers[q.question_id] || {}).attachments || [];
     $('.file-list', host).innerHTML = list.map(f =>
       '<li><span>📎 ' + esc(f.name) + ' <span class="muted">(' + Math.max(1, Math.round(f.size / 1024)) + ' KB)</span></span>' +
@@ -428,6 +444,7 @@
       if (!ok) return;
       const r = await api('removeFile', { question_id: q.question_id, file_id: b.dataset.fid });
       if (!r.ok) return toast(errText(r.error), 'err');
+      if (r.used_bytes != null) S.data.limits.used_bytes = r.used_bytes;
       setAttachments(q, r.attachments); renderFiles(q, host);
     });
     $('.file-btn', host).classList.toggle('hidden', list.length >= q.allow_attachment);
@@ -445,6 +462,9 @@
     if (f.size > lim.max_file_mb * 1024 * 1024) return toast(f.name + ': ' + errText('FILE_TOO_LARGE'), 'err');
     const cur = ((S.answers[q.question_id] || {}).attachments || []).length;
     if (cur >= q.allow_attachment) return toast(errText('TOO_MANY_FILES'), 'err');
+    if (lim.total_mb && (lim.used_bytes || 0) + f.size > lim.total_mb * 1048576) {
+      return toast(f.name + ' (' + mb(f.size) + ' MB): vượt tổng dung lượng – còn trống ' + mb(Math.max(0, lim.total_mb * 1048576 - (lim.used_bytes || 0))) + ' MB.', 'err');
+    }
     setStatus('Đang tải ' + f.name + '…');
     const data = await new Promise((res, rej) => {
       const rd = new FileReader();
@@ -454,7 +474,11 @@
     }).catch(() => null);
     if (data == null) { setStatus(''); return toast('Không đọc được file.', 'err'); }
     const r = await api('upload', { question_id: q.question_id, filename: f.name, data: data });
-    if (!r.ok) { setStatus('Lỗi tải file', 'err'); return toast(f.name + ': ' + errText(r.error), 'err'); }
+    if (!r.ok) {
+      if (r.used_bytes != null) { lim.used_bytes = r.used_bytes; renderQuota(); }
+      setStatus('Lỗi tải file', 'err'); return toast(f.name + ': ' + errText(r.error) + (r.detail ? ' (' + r.detail + ')' : ''), 'err');
+    }
+    if (r.used_bytes != null) lim.used_bytes = r.used_bytes;
     setAttachments(q, r.attachments); renderFiles(q, host);
     setStatus('Đã tải lên ' + f.name, 'ok');
   }

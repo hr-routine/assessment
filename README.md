@@ -199,6 +199,10 @@ Khuyến nghị vận hành:
 - Ưu tiên import bằng file `.csv`. SheetJS 0.18.5 (bản cuối trên npm) có lỗi đã công bố khi đọc file Excel được tạo có chủ đích; chỉ quản trị viên mới import, nên chỉ mở file `.xlsx` do chính bạn tạo.
 - Deploy Web App: **Execute as: Me**, **Who has access: Anyone**. Bắt buộc như vậy để trang GitHub gọi được; mọi thao tác vẫn cần token đăng nhập.
 
+## Giới hạn dung lượng file (v2.13)
+
+**Cấu hình → Lưu file nộp**: tối đa mỗi file (mặc định 10 MB, trần 25 MB do Apps Script nhận file qua base64 trong 1 request) và **tổng mỗi ứng viên** (mặc định 100 MB, cộng mọi file ở mọi bài test). Kiểm tra ở cả máy chủ và trình duyệt; ứng viên thấy thanh "Đã dùng x / 100 MB" ở khung đính kèm (chuyển màu cảnh báo từ 80%). Xoá file sẽ giải phóng dung lượng.
+
 ## Thư mục lưu file nộp (v2.12)
 
 Thứ tự áp dụng: **thư mục riêng của bài test** (Bài test & Import → Sửa) → **thư mục chung** (Cấu hình → Lưu file nộp) → **thư mục tự tạo** "Routine Recruitment Test – Uploads". Nhập ID hoặc link Google Drive; thư mục phải được chia sẻ cho tài khoản chủ Apps Script với quyền Người chỉnh sửa. Mỗi ứng viên có 1 thư mục con "C0001 – Họ tên". Đổi thư mục chỉ áp dụng cho file nộp sau đó; file cũ giữ nguyên chỗ. Cấu hình lưu trong Script Properties (UPLOAD_FOLDER_CUSTOM, TEST_FOLDERS), không thêm cột vào Sheet.
