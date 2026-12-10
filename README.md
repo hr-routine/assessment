@@ -1,1 +1,200 @@
-# test-BA
+# Routine – Hệ thống bài test tuyển dụng (v2)
+
+| Trang | Đường dẫn | Ai dùng |
+| --- | --- | --- |
+| Làm bài | `https://<tài-khoản>.github.io/<repo>/` | Ứng viên |
+| Quản trị | `https://<tài-khoản>.github.io/<repo>/admin.html` | Quản trị viên, người chấm |
+
+## Kiến trúc
+
+| Thành phần | Nơi đặt | Vai trò |
+| --- | --- | --- |
+| `index.html`, `app.js` | GitHub Pages | Ứng viên: đăng nhập, danh sách bài test trong nhóm, làm bài, tự lưu, đồng hồ |
+| `admin.html`, `admin.js`, `admin.css` | GitHub Pages | Quản trị: tài khoản, nhóm bài test, khung giờ làm bài, import, chấm bài, nhật ký |
+| `apps-script/Code.gs` | Apps Script gắn với Google Sheet, deploy dạng Web App | API, xác thực, phân quyền, lưu dữ liệu |
+| Google Sheet | 8 sheet | Admins · Candidates · Groups · Tests · Questions · Attempts · Responses · Logs |
+| Google Drive | Thư mục riêng tư `Routine Recruitment Test – Uploads` | File ứng viên đính kèm |
+
+## Phân quyền
+
+| Vai trò | Được làm |
+| --- | --- |
+| **Quản trị viên (ADMIN)** | Toàn quyền: ứng viên, mật khẩu, nhóm bài test, khung giờ, gia hạn, cho làm lại, import, bật/tắt bài test, chấm bài, quản lý tài khoản quản trị, nhật ký |
+| **Người chấm (GRADER)** | Xem tổng quan, ứng viên, bài test, nhóm; xem và chấm bài, tải file đính kèm |
+| **Ứng viên** | Chỉ thấy các bài test thuộc nhóm được gán, trong khung giờ được mở |
+| **Chủ Google Sheet** | Tạo ADMIN đầu tiên; cấp lại mật khẩu khẩn cấp cho tài khoản quản trị |
+
+Token của ứng viên và token quản trị tách biệt: token này không gọi được API của vai trò kia.
+
+## Cài đặt lần đầu
+
+### 1. Backend (Apps Script)
+1. Mở Google Sheet `Routine – Recruitment Test DB` → **Extensions → Apps Script**.
+2. Thay toàn bộ code bằng `apps-script/Code.gs` → Lưu.
+3. **Project Settings → Time zone**: chọn `(GMT+07:00) Bangkok, Hanoi, Jakarta`.
+4. Chạy hàm `setup` → cấp quyền → tải lại Sheet.
+   - Nếu sheet nào có cấu trúc cũ (v1), hệ thống đổi tên sheet đó thành `*_v1_backup` rồi tạo sheet mới. Bài test đã import (Tests, Questions) được giữ nguyên.
+5. Trong Sheet, vào menu **🧪 Bài test → 2. Tạo tài khoản quản trị đầu tiên** → nhập tên đăng nhập.
+   - Mật khẩu tạm hiện ra **1 lần**. Lệnh này chỉ chạy được khi chưa có ADMIN nào.
+6. **Deploy → New deployment → Web app**, đặt *Execute as: Me* và *Who has access: Anyone*, rồi copy URL.
+   - Nếu đã deploy trước đó: vào **Manage deployments → ✏️ → Version: New version** để URL giữ nguyên.
+
+### 2. Frontend (GitHub Pages)
+1. Upload các file `index.html`, `app.js`, `admin.html`, `admin.js`, `admin.css`, `style.css`, `config.js`, `import-template.csv` lên repo.
+2. Dán URL Web App vào `API_URL` trong `config.js`.
+3. Vào **Settings → Pages → Deploy from a branch → main / (root)**.
+
+### 3. Đăng nhập quản trị lần đầu
+Đăng nhập bằng mật khẩu tạm tại trang chính (tài khoản quản trị tự chuyển sang `admin.html`). Hệ thống yêu cầu đặt mật khẩu mới ngay — lần đầu không cần nhập lại mật khẩu tạm (tối thiểu 10 ký tự, có cả chữ và số). Sau đó vào **Quản trị viên** để tạo thêm tài khoản; tài khoản mới cũng nhận mật khẩu tạm và phải đổi ở lần đăng nhập đầu.
+
+## Quy trình vận hành
+
+1. **Bài test & Import**: kéo thả file `.xlsx` hoặc `.csv` theo template. Hệ thống kiểm tra từng dòng và hiện kết quả trước; chỉ khi bấm **Import** mới ghi vào hệ thống.
+   - Import trùng `test_id` sẽ thay toàn bộ câu hỏi của bài test đó.
+   - Hệ thống chặn import nếu đang có người làm dở bài đó.
+2. **Nhóm bài test**: tạo nhóm và chọn các bài test theo thứ tự, ví dụ `BA-VONG2` = BA_V1 → ENG1.
+3. **Ứng viên → + Thêm ứng viên**: nhập họ tên, tên đăng nhập, nhóm, **Mở từ** và **Hạn chót** (có nút nhanh +1/+3/+7 ngày).
+   - Mật khẩu sinh tự động và hiện 1 lần, kèm sẵn nội dung (link, tài khoản, hạn chót) để copy gửi ứng viên.
+4. **Theo dõi**: Tổng quan hiện bài chờ chấm, người đang làm, tài khoản bị khoá. Bấm vào ô bài test của ứng viên để xem, **Gia hạn** (cộng phút) hoặc **Cho làm lại từ đầu**.
+5. **Chấm bài**:
+   - Trắc nghiệm tự chấm; có thể nhập đè điểm.
+   - Câu văn bản hiển thị đúng định dạng; câu code hiện nguyên văn; file tải về trực tiếp.
+   - **Lưu nháp** để chấm dở. **Lưu & hoàn tất chấm** để đánh dấu đã chấm xong.
+
+## Quy tắc thời gian
+
+| Mốc | Quy tắc |
+| --- | --- |
+| Mở từ | Trước mốc này ứng viên không đăng nhập được |
+| Hạn chót | Sau mốc này không bắt đầu được bài mới. Bài đang làm tự nộp đúng lúc hạn chót |
+| Thời lượng bài | Tính từ lúc bấm *Bắt đầu*. Hạn nộp = mốc sớm hơn giữa (bắt đầu + thời lượng) và hạn chót |
+| Gia hạn | Cộng 1–240 phút cho một lượt đang làm |
+| Dung sai | 60 giây cho mạng chậm khi nộp sát giờ |
+
+## Bảo mật
+
+| Hạng mục | Cách xử lý |
+| --- | --- |
+| Mật khẩu | Ứng viên: 10 ký tự ngẫu nhiên. Quản trị: tự đặt, ≥ 10 ký tự, có chữ và số. Chỉ lưu hash SHA-256 lặp 200 vòng, salt riêng từng người, pepper trong Script Properties |
+| Dò mật khẩu | Khoá sau 5 lần sai. Thông báo lỗi giống nhau dù sai tài khoản hay sai mật khẩu |
+| Phiên đăng nhập | Token 256-bit. Ứng viên 6 giờ, quản trị 2 giờ, tính từ lần thao tác cuối. Tài khoản bị khoá hoặc vô hiệu mất phiên ngay ở request kế tiếp |
+| Dữ liệu nhạy cảm | Đáp án và rubric không gửi cho ứng viên. Hash/salt không bao giờ gửi ra frontend |
+| Nội dung ứng viên | Câu trả lời văn bản được lọc bằng DOMPurify trước khi hiển thị ở trang chấm |
+| File | Chỉ nhận pdf, docx, xlsx, pptx, csv, txt, png, jpg, drawio, sql, md; tối đa 10 MB/file. Chỉ tải được file nằm trong bài làm |
+| Nhật ký | Mọi thao tác quản trị (tạo/sửa tài khoản, cấp mật khẩu, import, chấm, gia hạn…) ghi vào sheet Logs |
+
+**Khẩn cấp:** khi quên mật khẩu hoặc tất cả ADMIN bị khoá, chủ Google Sheet chọn dòng tài khoản ở sheet Admins rồi vào menu **🧪 Bài test → Khẩn cấp: cấp lại mật khẩu quản trị**.
+
+**Không xoá `PEPPER`** trong Script Properties. Nếu xoá, mọi mật khẩu đã cấp sẽ mất hiệu lực.
+
+Giới hạn: Apps Script xử lý tuần tự từng request, phù hợp khoảng 20–30 người thao tác cùng lúc.
+
+## Hiệu năng
+
+| Cơ chế | Tác dụng |
+| --- | --- |
+| Bộ đệm trong 1 request | Mỗi sheet chỉ đọc tối đa 1 lần cho mỗi thao tác |
+| Ghi theo dòng | Các ô thay đổi trên cùng 1 dòng ghi bằng 1 lệnh duy nhất |
+| CacheService cho Tests/Groups/Questions | Ứng viên mở bài không phải đọc lại đề từ Sheet. Mọi thay đổi qua trang quản trị tự xoá cache ngay |
+| Chỉ số dòng câu trả lời | Tự lưu chỉ đọc 1 dòng + ghi 1 dòng, không quét cả sheet Responses |
+| Khoá chỉ cho thao tác ghi | Các màn hình xem của quản trị không phải chờ nhau |
+| Bỏ qua lưu trùng | Frontend không gửi lại câu trả lời không thay đổi |
+
+Lưu ý: nếu sửa **trực tiếp trong Google Sheet** các sheet Tests/Groups/Questions (không qua trang quản trị), thay đổi có thể mất tối đa 10 phút mới hiện với ứng viên. Nên sửa đề bằng cách import lại.
+
+`BA_V1_import.csv` và `BA_V2_import.csv` là bản gốc của 2 bài test theo đúng template — dùng để import lại hoặc chỉnh sửa đề.
+
+## Phân loại ứng viên theo mức độ
+
+Mỗi câu có `level` (1 Cơ bản · 2 Nâng cao · 3 Chuyên sâu). Trang chấm bài hiện bảng điểm **nhóm năng lực × mức độ** và xếp loại gợi ý:
+
+| Điều kiện | Xếp loại gợi ý |
+| --- | --- |
+| Điểm câu Cơ bản < 60% | Chưa đạt nền tảng |
+| Cơ bản ≥ 60%, Nâng cao < 50% | Cơ bản |
+| Nâng cao ≥ 50%, Chuyên sâu < 50% | Khá |
+| Chuyên sâu ≥ 50% | Giỏi |
+
+Điểm cập nhật ngay khi người chấm nhập điểm; khi còn câu tự luận chưa chấm, kết quả ghi "tạm tính".
+
+## Giám sát khi làm bài
+
+Khi ứng viên chuyển tab, thu nhỏ cửa sổ hoặc chuyển sang ứng dụng khác, bài làm bị che mờ kèm thông báo; đồng hồ vẫn chạy và hiện ngay trên lớp che. Quay lại cửa sổ thì bài sáng lại để làm tiếp. Mỗi lần rời màn hình được ghi 1 lần vào `tab_switch_count` và sheet Logs. Mở hộp chọn file để đính kèm không bị tính là rời màn hình.
+
+## Dữ liệu đệm
+
+Sau khi **sửa trực tiếp trong Google Sheet** (không qua trang quản trị) các sheet Tests, Groups, Questions hoặc Candidates, chạy menu **🧪 Bài test → Làm mới dữ liệu đệm** để thay đổi có hiệu lực ngay (nếu không, tối đa 5–10 phút).
+
+## Gián đoạn khi đang làm bài
+
+| Tình huống | Kết quả |
+| --- | --- |
+| Tải lại trang (F5) | Vào lại đúng bài, giữ nguyên đáp án và hạn nộp, không tạo lượt mới |
+| Đóng tab / tắt máy rồi đăng nhập lại | Như trên. Đồng hồ tính theo hạn nộp trên server nên **vẫn chạy khi vắng mặt** |
+| Đóng tab ngay sau khi gõ (chưa kịp tự lưu) | Trình duyệt gửi nốt yêu cầu lưu khi đóng trang; đồng thời bản nháp trên máy được khôi phục ở lần vào sau |
+| Mất mạng | Báo "Mất kết nối – đã giữ trên máy", tự thử lại mỗi 5 giây và lưu ngay khi có mạng |
+| Phiên đăng nhập hết hạn | Về màn hình đăng nhập; đăng nhập lại thì đoạn đang gõ được khôi phục |
+| Mở 2 tab / 2 máy | Cùng một lượt, cùng hạn nộp; bản lưu sau cùng được ghi nhận |
+| Quay lại khi đã quá hạn | Hệ thống tự nộp (`submit_reason = auto_timeout`), các câu đã lưu vẫn được chấm |
+
+Bản nháp trên máy chỉ dùng cho đúng lượt làm đó (lượt bị đặt lại sẽ không nhận bản nháp cũ) và được xoá sau khi nộp bài.
+Lưu ý: bản nháp nằm trong trình duyệt đang dùng. Đổi sang máy khác thì chỉ có phần đã lưu lên server.
+
+## Cấu trúc cột (v2.6)
+
+Sheet **Responses** còn 10 cột: `response_key, candidate_id, test_id, question_id, answer, attachments, updated_at, auto_score, manual_score, grader_note`.
+Đã bỏ `type`, `answer_text`, `max_score` (trùng với Questions, code không đọc). Cột `phone` ở Candidates để định dạng văn bản để giữ số 0 đầu.
+
+Nâng cấp từ bản cũ: deploy Code.gs mới **trước**, rồi chạy menu **Cài đặt** để xoá cột thừa. Code mới đọc/ghi theo tên cột nên chạy đúng với cả cấu trúc cũ; chỉ sau khi Cài đặt chuẩn hoá xong mới bật chế độ ghi nhanh theo vị trí cột.
+
+## Nhiều ứng viên làm bài cùng lúc (v2.7)
+
+- Lúc bấm "Bắt đầu", hệ thống tạo sẵn 1 dòng cho mỗi câu (1 lệnh ghi). Mỗi lần lưu sau đó chỉ ghi vào dòng của chính ứng viên, **không phải chờ khoá chung**.
+- Mở danh sách bài và vào bài cũng không chờ khoá. Khoá chung chỉ dùng cho: bắt đầu, tải/xoá file, nộp bài, tự nộp khi hết giờ và các thao tác quản trị có ghi.
+- Lưu bài chỉ ghi đúng ô thay đổi (`answer`, `updated_at`), không chép đè danh sách file đang tải lên.
+- "Đặt lại lượt làm" xoá nội dung dòng thay vì xoá dòng, nên vị trí dòng của người khác không bị dịch.
+- Khi máy chủ quá tải, lỗi `BUSY` được giao diện tự thử lại sau 1–3 giây (thời gian ngẫu nhiên để không dồn cùng lúc); bản nháp vẫn giữ trên máy.
+- Giới hạn của Apps Script: tối đa 30 lượt chạy đồng thời cho tài khoản chạy web app. Mỗi lần lưu chỉ mất dưới 1 giây, nên số ứng viên làm cùng lúc có thể lên vài chục người.
+
+## Cấu hình (v2.8) – chỉ Quản trị viên
+
+Menu **Cấu hình** trên trang quản trị gồm 3 phần:
+
+| Phần | Nội dung |
+| --- | --- |
+| Thương hiệu | Tên hiển thị và logo (PNG / JPG / WebP / SVG). Logo được thu nhỏ trên trình duyệt (cao ≤ 120 px) rồi lưu trong Script Properties, không thêm sheet. Hiện ở trang đăng nhập, trang làm bài và trang quản trị. |
+| Phân quyền | Ma trận quyền cho vai trò **Tuyển dụng (HR)** và **Người chấm**. Quản trị viên luôn có toàn quyền. Thay đổi có hiệu lực ở thao tác tiếp theo, không cần đăng nhập lại. |
+| Phiên bản | Phiên bản giao diện (GitHub) và máy chủ (Apps Script), cấu trúc dữ liệu, Google Sheet đang dùng, API, link trang làm bài, múi giờ. Cuối menu trái luôn hiện số phiên bản; nếu hai bên lệch nhau sẽ có cảnh báo. Trang làm bài không hiện thông tin phiên bản. |
+
+Quyền mặc định:
+
+| Quyền | Tuyển dụng | Người chấm |
+| --- | :---: | :---: |
+| Xem ứng viên & tiến độ | ✓ | ✓ |
+| Thêm / sửa ứng viên, cấp lại mật khẩu, khoá / mở | ✓ | |
+| Gia hạn, cho làm lại lượt làm | ✓ | |
+| Tạo / sửa nhóm bài test | ✓ | |
+| Xem bài test & đề mẫu | ✓ | ✓ |
+| Import, bật / tắt bài test | | |
+| Chấm bài | | ✓ |
+| Xem nhật ký | ✓ | |
+
+## Đổi địa chỉ /test-BA/ → /assessment/
+
+Xem `redirect-test-BA/README.md`. Code không chứa tên repo nên chạy được ở bất kỳ đường dẫn nào.
+
+## Bảo mật (v2.9)
+
+| Lớp | Biện pháp |
+| --- | --- |
+| Đăng nhập | Mật khẩu băm SHA-256 × 200 vòng + salt riêng + pepper (Script Properties). Sai 5 lần → **tạm khoá đăng nhập mới 15 phút** (không khoá vĩnh viễn, không đá người đang làm bài). Sai tên đăng nhập và sai mật khẩu trả cùng một lỗi, cùng thời gian xử lý, không báo số lần còn lại → không dò được tài khoản. |
+| Phiên | Token ngẫu nhiên 256 bit, lưu `sessionStorage` (đóng tab là mất). Cấp lại mật khẩu, tự đổi mật khẩu, vô hiệu tài khoản → **huỷ ngay mọi phiên cũ** (tự đổi mật khẩu thì giữ phiên hiện tại). |
+| Phân quyền | Kiểm tra ở máy chủ cho từng thao tác; giao diện chỉ ẩn nút. Ứng viên chỉ thấy bài được giao; token ứng viên và token quản trị không dùng lẫn được. Tải file chỉ cho file thuộc bài làm. |
+| Dữ liệu ghi vào Sheet | Chuỗi bắt đầu bằng `= + - @ '` hoặc trông như số / ngày được ghi dạng văn bản → **chặn chèn công thức** (`=IMPORTXML(...)`), giữ nguyên SĐT `09…`, câu trả lời SQL `-- …`, mã băm mật khẩu bắt đầu bằng `+`. |
+| Hiển thị bài làm | HTML bài tự luận lọc bằng DOMPurify theo danh sách thẻ cho phép (bỏ ảnh, style, form, script, link không phải http/https). |
+| Trình duyệt | Content-Security-Policy: chỉ chạy script của chính trang, chỉ gọi API Apps Script, chặn mã nội tuyến (`onerror=…`). Chống nhúng trang vào iframe. Thư viện (Quill, CodeMirror, DOMPurify, SheetJS) **tự host trong `vendor/`**, lấy nguyên bản từ npm, không phụ thuộc CDN bên ngoài. SheetJS chỉ tải khi import file `.xlsx`. |
+
+Khuyến nghị vận hành:
+- **Chỉ chủ sở hữu** được quyền mở Google Sheet: ai có quyền xem Sheet sẽ thấy toàn bộ bài làm và mã băm mật khẩu. Không chia sẻ Sheet, Apps Script hay thư mục file nộp cho người khác; người chấm dùng tài khoản trên trang quản trị.
+- Ưu tiên import bằng file `.csv`. SheetJS 0.18.5 (bản cuối trên npm) có lỗi đã công bố khi đọc file Excel được tạo có chủ đích; chỉ quản trị viên mới import, nên chỉ mở file `.xlsx` do chính bạn tạo.
+- Deploy Web App: **Execute as: Me**, **Who has access: Anyone**. Bắt buộc như vậy để trang GitHub gọi được; mọi thao tác vẫn cần token đăng nhập.
