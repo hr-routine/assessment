@@ -64,7 +64,7 @@
   const fmt = iso => iso ? new Date(iso).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' }) : '—';
   const toLocalInput = iso => { if (!iso) return ''; const d = new Date(iso); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
   const fromLocalInput = v => v ? new Date(v).toISOString() : '';
-  const FE_VERSION = '2.9.0';
+  const FE_VERSION = '2.9.1';
   /** Bài tự luận của ứng viên là HTML → chỉ giữ thẻ định dạng của trình soạn thảo; bỏ ảnh, style, form, script, link không phải http(s). */
   const CLEAN_CFG = { ALLOWED_TAGS: ['p', 'br', 'strong', 'b', 'em', 'i', 'u', 's', 'strike', 'h1', 'h2', 'h3', 'ol', 'ul', 'li', 'blockquote', 'pre', 'code', 'a', 'span', 'sub', 'sup'],
     ALLOWED_ATTR: ['href', 'class', 'data-list', 'data-language'], ALLOWED_URI_REGEXP: /^(https?:|mailto:)/i };
@@ -334,7 +334,18 @@
         const payload = { candidate_id: c.candidate_id, full_name: $('#c-name').value, email: $('#c-email').value, phone: $('#c-phone').value,
           username: $('#c-user').value, group_id: $('#c-group').value, open_from: fromLocalInput($('#c-from').value),
           open_until: fromLocalInput($('#c-until').value), notes: $('#c-notes').value };
-        const r = await api('adminSaveCandidate', { candidate: payload });
+        const how = ($('input[name="c-busy"]:checked') || {}).value;
+        const r = await api('adminSaveCandidate', { candidate: payload, on_busy: how });
+        if (!r.ok && r.error === 'ATTEMPT_IN_PROGRESS') {   // đổi nhóm khi đang làm dở bài mà nhóm mới không có
+          const list = r.attempts.map(x => '<b>' + esc(x.test_name) + '</b> (bắt đầu ' + fmt(x.started_at) + ', hạn nộp ' + fmt(x.deadline_at) + ')').join(', ');
+          $('#c-err').innerHTML = '<div class="busy-box"><p>Ứng viên đang làm dở ' + list + '. Nhóm mới không có bài này, cần chọn cách xử lý:</p>' +
+            (r.can_manage
+              ? '<label class="radio"><input type="radio" name="c-busy" value="submit" checked> <span><b>Nộp luôn bài đang làm</b> – giữ các câu đã trả lời để chấm</span></label>' +
+                '<label class="radio"><input type="radio" name="c-busy" value="reset"> <span><b>Huỷ lượt làm dở</b> – xoá câu trả lời và file đã nộp của bài này</span></label>' +
+                '<p class="sub">Chọn rồi bấm <b>Lưu</b> lần nữa.</p>'
+              : '<p class="sub">Tài khoản của bạn không có quyền xử lý lượt làm bài. Nhờ quản trị viên hoặc đợi ứng viên nộp bài.</p>') + '</div>';
+          return false;
+        }
         if (!r.ok) { $('#c-err').textContent = errText(r); return false; }
         upsertCandidateLocal(r.candidate);   // hiện ngay trên danh sách, không chờ tải lại
         if (r.password) {

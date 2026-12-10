@@ -198,3 +198,18 @@ Khuyến nghị vận hành:
 - **Chỉ chủ sở hữu** được quyền mở Google Sheet: ai có quyền xem Sheet sẽ thấy toàn bộ bài làm và mã băm mật khẩu. Không chia sẻ Sheet, Apps Script hay thư mục file nộp cho người khác; người chấm dùng tài khoản trên trang quản trị.
 - Ưu tiên import bằng file `.csv`. SheetJS 0.18.5 (bản cuối trên npm) có lỗi đã công bố khi đọc file Excel được tạo có chủ đích; chỉ quản trị viên mới import, nên chỉ mở file `.xlsx` do chính bạn tạo.
 - Deploy Web App: **Execute as: Me**, **Who has access: Anyone**. Bắt buộc như vậy để trang GitHub gọi được; mọi thao tác vẫn cần token đăng nhập.
+
+## Đổi nhóm khi ứng viên đang làm dở bài (v2.9.1)
+
+Nếu nhóm mới không có bài ứng viên đang làm, form Sửa ứng viên hiện 2 lựa chọn: **Nộp luôn bài đang làm** (giữ câu đã trả lời để chấm, ghi `submit_reason = group_changed`) hoặc **Huỷ lượt làm dở** (xoá câu trả lời và file của bài đó). Cần quyền "Gia hạn, cho làm lại lượt làm". Nếu nhóm mới vẫn có bài đang làm thì đổi ngay, giữ nguyên lượt làm.
+
+## Tốc độ tải trang (đo trên Chromium, mạng 4G chậm: trễ 150 ms, 1,6 Mbps)
+
+| Màn hình | Thời gian | Dữ liệu tải |
+| --- | --- | --- |
+| Ứng viên: form đăng nhập | 0,67 s | 19 KB |
+| Ứng viên: bấm vào bài → màn làm bài | 0,20 s | 23 KB |
+| Quản trị: form đăng nhập | 0,75 s | 39 KB |
+
+Trình soạn thảo (Quill, CodeMirror, ~200 KB) tải ngầm sau khi form đăng nhập đã hiện; thư viện Excel chỉ tải khi import `.xlsx`.
+Đường dẫn file có `?v=<phiên bản>` nên sau mỗi lần cập nhật trình duyệt tự lấy bản mới, không cần Ctrl+F5.
