@@ -64,7 +64,7 @@
   const fmt = iso => iso ? new Date(iso).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' }) : '—';
   const toLocalInput = iso => { if (!iso) return ''; const d = new Date(iso); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
   const fromLocalInput = v => v ? new Date(v).toISOString() : '';
-  const FE_VERSION = '2.9.3';
+  const FE_VERSION = '2.10.0';
   /** Bài tự luận của ứng viên là HTML → chỉ giữ thẻ định dạng của trình soạn thảo; bỏ ảnh, style, form, script, link không phải http(s). */
   const CLEAN_CFG = { ALLOWED_TAGS: ['p', 'br', 'strong', 'b', 'em', 'i', 'u', 's', 'strike', 'h1', 'h2', 'h3', 'ol', 'ul', 'li', 'blockquote', 'pre', 'code', 'a', 'span', 'sub', 'sup'],
     ALLOWED_ATTR: ['href', 'class', 'data-list', 'data-language'], ALLOWED_URI_REGEXP: /^(https?:|mailto:)/i };
@@ -475,11 +475,12 @@
         t.duration_min + ' phút', String(t.question_count), String(t.max_score), t.groups.map(esc).join(', ') || '<span class="sub">chưa gán</span>',
         t.in_progress + ' / ' + t.submitted, t.active ? pill('ACTIVE') : pill('DISABLED'),
         '<div class="actions">' + (can('tests_view', 'tests_manage') ? '<button class="btn xs" data-preview="' + esc(t.test_id) + '">Xem đề</button>' : '') +
-        (can('tests_manage') ? '<button class="btn xs" data-tedit="' + esc(t.test_id) + '">Sửa</button>' : '') +
+        (can('tests_manage') ? '<button class="btn xs" data-tedit="' + esc(t.test_id) + '">Sửa</button><button class="btn xs" data-scale="' + esc(t.test_id) + '">Thang điểm</button>' : '') +
         (can('tests_manage') ? '<button class="btn xs" data-toggle="' + esc(t.test_id) + '|' + (t.active ? '0' : '1') + '">' + (t.active ? 'Tắt' : 'Bật') + '</button>' : '') + '</div>'])) +
       (can('tests_manage') ? importBlock() : '');
     $$('[data-preview]').forEach(b => b.onclick = () => previewTest(b.dataset.preview));
     $$('[data-tedit]').forEach(b => b.onclick = () => editTest(r.tests.find(t => t.test_id === b.dataset.tedit)));
+    $$('[data-scale]').forEach(b => b.onclick = () => editScale(r.tests.find(t => t.test_id === b.dataset.scale)));
     $$('[data-toggle]').forEach(b => b.onclick = async () => {
       const [id, on] = b.dataset.toggle.split('|');
       if (on === '0' && !(await confirmBox('Tắt bài test?', '<p>Ứng viên sẽ không thấy bài này nữa, kể cả người đang làm dở.</p>', 'Tắt', true))) return;
@@ -508,6 +509,53 @@
     const markChip = () => $$('[data-min]').forEach(b => b.classList.toggle('on', b.dataset.min === $('#t-dur').value));
     $$('[data-min]').forEach(b => b.onclick = () => { $('#t-dur').value = b.dataset.min; markChip(); });
     $('#t-dur').oninput = markChip;
+  }
+
+  /* ---------- Thang điểm: điểm tối đa + mức độ từng câu ---------- */
+  async function editScale(t) {
+    const r = await call('adminPreviewTest', { test_id: t.test_id }); if (!r.ok) return;
+    const qs = r.questions, old = qs.map(q => q.max_score);
+    const TYPE = { mcq_single: 'Trắc nghiệm 1 đáp án', mcq_multi: 'Trắc nghiệm nhiều đáp án', text: 'Tự luận', code: 'Code / SQL', file: 'Nộp file' };
+    const fmtN = n => String(Math.round(n * 2) / 2).replace('.', ',');
+    let rows = '', sec = null;
+    qs.forEach((q, i) => {
+      if ((q.section || '') !== sec) { sec = q.section || ''; rows += '<tr class="sec-row"><td colspan="4">' + esc(sec || 'Không phân phần') + '</td><td class="num" data-sec-total="' + esc(sec) + '"></td></tr>'; }
+      rows += '<tr><td class="num sub">' + (i + 1) + '</td><td><b>' + esc(q.title || q.question_id) + '</b><div class="sub">' + esc(q.question_id) + '</div></td>' +
+        '<td class="sub">' + esc(TYPE[q.type] || q.type) + '</td>' +
+        '<td><select class="sel-sm" data-lv="' + i + '">' + [1, 2, 3].map(l => '<option value="' + l + '"' + (q.level === l ? ' selected' : '') + '>' + LEVEL[l] + '</option>').join('') + '</select></td>' +
+        '<td class="num"><input class="inp-num" type="number" min="0" max="1000" step="0.5" data-max="' + i + '" value="' + q.max_score + '"></td></tr>';
+    });
+    const body =
+      '<div class="scale-sum" id="sc-sum"></div>' +
+      '<div class="tbl-wrap" style="margin:12px 0"><table class="data scale"><thead><tr><th class="num">#</th><th>Câu hỏi</th><th>Loại</th><th>Mức độ</th><th class="num">Điểm tối đa</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      (t.submitted ? '<label class="check"><input type="checkbox" id="sc-recalc" checked> <span>Tính lại điểm cho <b>' + t.submitted + ' bài đã nộp</b> theo thang mới' +
+        '<span class="help">Trắc nghiệm chấm lại theo đáp án với điểm mới. Điểm chấm tay quy đổi theo tỉ lệ (vd. 8/10 → 12/15), làm tròn 0,5. Bỏ chọn = bài đã nộp giữ nguyên điểm và thang cũ.</span></span></label>' : '') +
+      (t.in_progress ? '<p class="help">' + t.in_progress + ' người đang làm bài sẽ được chấm theo thang mới khi nộp.</p>' : '') +
+      '<p class="notice" style="margin-top:12px">Nếu phần Hướng dẫn có ghi số điểm (vd. "25 câu trắc nghiệm (76 điểm)"), nhớ sửa cho khớp ở nút <b>Sửa</b>. Import lại file đề sẽ ghi đè thang điểm này.</p>' +
+      '<div class="error" id="sc-err"></div>';
+    const refresh = () => {
+      let total = 0; const lv = { 1: 0, 2: 0, 3: 0 }, secs = {};
+      qs.forEach((q, i) => {
+        const m = Number($('[data-max="' + i + '"]').value) || 0, l = Number($('[data-lv="' + i + '"]').value);
+        total += m; lv[l] += m; secs[q.section || ''] = (secs[q.section || ''] || 0) + m;
+        $('[data-max="' + i + '"]').classList.toggle('changed', m !== old[i] || l !== q.level);
+      });
+      $$('[data-sec-total]').forEach(td => { td.textContent = fmtN(secs[td.dataset.secTotal] || 0); });
+      const before = old.reduce((s, x) => s + x, 0);
+      $('#sc-sum').innerHTML = '<div class="ss-main"><span>Tổng điểm</span><b>' + fmtN(total) + '</b>' + (total !== before ? '<em>trước: ' + fmtN(before) + '</em>' : '') + '</div>' +
+        [1, 2, 3].map(l => '<div class="ss-lv">' + lvlTag(l) + '<b>' + fmtN(lv[l]) + '</b><span class="sub">' + (total ? Math.round(lv[l] * 100 / total) : 0) + '%</span></div>').join('');
+    };
+    modal('Thang điểm · ' + t.test_name, body, [{ label: 'Huỷ', value: null }, { label: 'Lưu thang điểm', kind: 'primary', onClick: async () => {
+      const items = qs.map((q, i) => ({ question_id: q.question_id, max_score: Number($('[data-max="' + i + '"]').value), level: Number($('[data-lv="' + i + '"]').value) }));
+      const bad = items.find(x => !(x.max_score >= 0) || Math.round(x.max_score * 2) !== x.max_score * 2);
+      if (bad) { $('#sc-err').textContent = bad.question_id + ': điểm tối đa là số ≥ 0, bước 0,5'; return false; }
+      const recalc = !!($('#sc-recalc') && $('#sc-recalc').checked);
+      const x = await api('adminSaveScale', { test_id: t.test_id, items: items, recalc: recalc });
+      if (!x.ok) { $('#sc-err').textContent = errText(x); return false; }
+      toast('Đã lưu thang điểm · tổng ' + fmtN(x.max_score) + (x.recalculated ? ' · tính lại ' + x.recalculated + ' bài' : ''), 'ok'); viewTests();
+    } }], 'lg');
+    $$('[data-max], [data-lv]').forEach(el => el.addEventListener('input', refresh));
+    refresh();
   }
 
   function importBlock() {

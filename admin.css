@@ -120,3 +120,19 @@ table.kv th { text-align: left; width: 220px; font-weight: 600; white-space: now
 .busy-box p { margin: 0 0 8px; }
 .busy-box .radio { display: flex; gap: 8px; align-items: flex-start; margin: 6px 0; font-weight: 400; cursor: pointer; }
 .busy-box .radio input { width: auto; margin-top: 3px; }
+
+/* ---- thang điểm ---- */
+.scale-sum { display: flex; gap: 10px; flex-wrap: wrap; position: sticky; top: -8px; z-index: 2; background: #fff; margin: 0 -24px; padding: 12px 24px 10px; border-bottom: 1px solid var(--soft); }
+.scale-sum > div { background: var(--soft); border-radius: 10px; padding: 10px 14px; display: flex; align-items: baseline; gap: 8px; }
+.scale-sum .ss-main { background: var(--ink); color: #fff; }
+.scale-sum .ss-main b { font-size: 22px; } .scale-sum .ss-main em { font-style: normal; opacity: .7; font-size: 12px; }
+.scale-sum .ss-lv b { font-size: 17px; }
+table.scale td, table.scale th { vertical-align: middle; }
+table.scale .num { text-align: right; width: 1%; white-space: nowrap; }
+table.scale tr.sec-row td { background: #fafaf8; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; padding-top: 8px; padding-bottom: 8px; }
+table.scale tr.sec-row td.num { color: var(--ink); text-transform: none; font-size: 13px; }
+.inp-num { width: 96px !important; display: inline-block !important; margin: 0 !important; padding: 7px 10px !important; text-align: right; }
+.inp-num.changed { border-color: #c98a00; background: #fffaf0; }
+.sel-sm { width: auto !important; margin: 0 !important; padding: 6px 30px 6px 10px !important; font-size: 13px !important; }
+label.check { display: flex; gap: 10px; align-items: flex-start; font-weight: 400; font-size: 14px; margin-top: 14px; cursor: pointer; }
+label.check input { margin-top: 3px; flex: none; }

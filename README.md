@@ -199,6 +199,10 @@ Khuyến nghị vận hành:
 - Ưu tiên import bằng file `.csv`. SheetJS 0.18.5 (bản cuối trên npm) có lỗi đã công bố khi đọc file Excel được tạo có chủ đích; chỉ quản trị viên mới import, nên chỉ mở file `.xlsx` do chính bạn tạo.
 - Deploy Web App: **Execute as: Me**, **Who has access: Anyone**. Bắt buộc như vậy để trang GitHub gọi được; mọi thao tác vẫn cần token đăng nhập.
 
+## Thang điểm (v2.10)
+
+**Bài test & Import → Thang điểm**: sửa điểm tối đa (bước 0,5) và mức độ của từng câu, có tổng theo phần và theo mức độ cập nhật trực tiếp. Người đang làm bài được chấm theo thang mới khi nộp. Tuỳ chọn **tính lại bài đã nộp**: trắc nghiệm chấm lại theo đáp án; điểm chấm tay quy đổi theo tỉ lệ (vd. 20/30 → 10/15), làm tròn 0,5. Import lại file đề sẽ ghi đè thang điểm.
+
 ## Sửa tên, thời lượng, hướng dẫn bài test (v2.9.2)
 
 Trang **Bài test & Import → Sửa** (cần quyền "Import, bật / tắt bài test"). Thời lượng mới áp dụng cho ứng viên bắt đầu sau khi lưu; người đang làm giữ hạn nộp cũ (dùng Gia hạn nếu cần). Import lại file đề sẽ ghi đè các thông tin này.
