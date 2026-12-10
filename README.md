@@ -199,6 +199,15 @@ Khuyến nghị vận hành:
 - Ưu tiên import bằng file `.csv`. SheetJS 0.18.5 (bản cuối trên npm) có lỗi đã công bố khi đọc file Excel được tạo có chủ đích; chỉ quản trị viên mới import, nên chỉ mở file `.xlsx` do chính bạn tạo.
 - Deploy Web App: **Execute as: Me**, **Who has access: Anyone**. Bắt buộc như vậy để trang GitHub gọi được; mọi thao tác vẫn cần token đăng nhập.
 
+## Thư mục lưu file nộp (v2.12)
+
+Thứ tự áp dụng: **thư mục riêng của bài test** (Bài test & Import → Sửa) → **thư mục chung** (Cấu hình → Lưu file nộp) → **thư mục tự tạo** "Routine Recruitment Test – Uploads". Nhập ID hoặc link Google Drive; thư mục phải được chia sẻ cho tài khoản chủ Apps Script với quyền Người chỉnh sửa. Mỗi ứng viên có 1 thư mục con "C0001 – Họ tên". Đổi thư mục chỉ áp dụng cho file nộp sau đó; file cũ giữ nguyên chỗ. Cấu hình lưu trong Script Properties (UPLOAD_FOLDER_CUSTOM, TEST_FOLDERS), không thêm cột vào Sheet.
+
+## Lưu trữ / xoá ứng viên (v2.11)
+
+- **Lưu trữ** (quyền "Thêm / sửa ứng viên"): ẩn khỏi danh sách mặc định, Tổng quan và các số đếm ở trang Bài test / Nhóm; không đăng nhập được; bài đang làm dở được nộp luôn. Xem lại bằng bộ lọc **Đã lưu trữ**, bấm **Khôi phục** để dùng lại.
+- **Xoá vĩnh viễn** (chỉ Quản trị viên, chỉ với ứng viên đã lưu trữ, phải gõ mã để xác nhận): xoá tài khoản, lượt làm, câu trả lời, file nộp (vào thùng rác Drive). Tên đăng nhập được giải phóng; mã ứng viên không bị cấp lại.
+
 ## Thang điểm (v2.10)
 
 **Bài test & Import → Thang điểm**: sửa điểm tối đa (bước 0,5) và mức độ của từng câu, có tổng theo phần và theo mức độ cập nhật trực tiếp. Người đang làm bài được chấm theo thang mới khi nộp. Tuỳ chọn **tính lại bài đã nộp**: trắc nghiệm chấm lại theo đáp án; điểm chấm tay quy đổi theo tỉ lệ (vd. 20/30 → 10/15), làm tròn 0,5. Import lại file đề sẽ ghi đè thang điểm.

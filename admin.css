@@ -39,6 +39,11 @@ table.data td:last-child { white-space: nowrap; }
 .pill.ok, .pill.active, .pill.submitted { background: #e3f3e8; color: var(--ok); }
 .pill.warn, .pill.in_progress, .pill.locked { background: #fff3d6; color: #8a5300; }
 .pill.bad, .pill.disabled { background: #fdecea; color: var(--err); }
+.pill.archived { background: #ecebe7; color: #77736a; }
+table.data tr.archived td { color: var(--muted); background: #fbfbf9; }
+table.data tr.archived td b { color: #55524b; }
+.btn.primary.danger { background: var(--err); border-color: var(--err); color: #fff; }
+.btn.primary.danger:hover { background: #8f1c13; }
 .chip { display: inline-flex; gap: 6px; align-items: center; border: 1px solid var(--line); background: #fff; border-radius: 6px; padding: 3px 8px; font-size: 12px; margin: 2px 4px 2px 0; cursor: pointer; font-family: inherit; }
 .chip:hover { border-color: var(--ink); }
 
@@ -136,3 +141,6 @@ table.scale tr.sec-row td.num { color: var(--ink); text-transform: none; font-si
 .sel-sm { width: auto !important; margin: 0 !important; padding: 6px 30px 6px 10px !important; font-size: 13px !important; }
 label.check { display: flex; gap: 10px; align-items: flex-start; font-weight: 400; font-size: 14px; margin-top: 14px; cursor: pointer; }
 label.check input { margin-top: 3px; flex: none; }
+
+.folder-now { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; background: var(--soft); border-radius: 8px; padding: 10px 12px; margin-top: 12px; font-size: 14px; }
+.folder-now .error { flex-basis: 100%; margin: 4px 0 0; min-height: 0; }

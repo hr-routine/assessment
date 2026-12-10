@@ -64,7 +64,7 @@
   const fmt = iso => iso ? new Date(iso).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' }) : '—';
   const toLocalInput = iso => { if (!iso) return ''; const d = new Date(iso); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
   const fromLocalInput = v => v ? new Date(v).toISOString() : '';
-  const FE_VERSION = '2.10.0';
+  const FE_VERSION = '2.12.0';
   /** Bài tự luận của ứng viên là HTML → chỉ giữ thẻ định dạng của trình soạn thảo; bỏ ảnh, style, form, script, link không phải http(s). */
   const CLEAN_CFG = { ALLOWED_TAGS: ['p', 'br', 'strong', 'b', 'em', 'i', 'u', 's', 'strike', 'h1', 'h2', 'h3', 'ol', 'ul', 'li', 'blockquote', 'pre', 'code', 'a', 'span', 'sub', 'sup'],
     ALLOWED_ATTR: ['href', 'class', 'data-list', 'data-language'], ALLOWED_URI_REGEXP: /^(https?:|mailto:)/i };
@@ -90,7 +90,7 @@
   const pageAllowed = page => { const need = PAGE_PERM[page]; return !need || (need === 'ADMIN' ? isAdmin() : can(...need)); };
   const LEVEL = { 1: 'Cơ bản', 2: 'Nâng cao', 3: 'Chuyên sâu' };
   const lvlTag = l => '<span class="lvl l' + (l || 1) + '">' + LEVEL[l || 1] + '</span>';
-  const STATUS = { NEW: 'Chưa làm', IN_PROGRESS: 'Đang làm', SUBMITTED: 'Đã nộp', ACTIVE: 'Hoạt động', LOCKED: 'Bị khoá', DISABLED: 'Vô hiệu' };
+  const STATUS = { NEW: 'Chưa làm', IN_PROGRESS: 'Đang làm', SUBMITTED: 'Đã nộp', ACTIVE: 'Hoạt động', LOCKED: 'Bị khoá', DISABLED: 'Vô hiệu', ARCHIVED: 'Lưu trữ' };
   const pill = st => '<span class="pill ' + esc(String(st).toLowerCase()) + '">' + esc(STATUS[st] || st) + '</span>';
   const candidateUrl = () => location.href.replace(/admin\.html.*$/, '').replace(/#.*$/, '');
 
@@ -281,8 +281,9 @@
       (can('candidates_edit') ? '<button class="btn primary" id="btn-new-cand">+ Thêm ứng viên</button>' : '') + '</div>' +
       '<div class="toolbar" style="margin-bottom:12px"><input id="f-q" placeholder="Tìm tên, username, email…">' +
       '<select id="f-group"><option value="">Tất cả nhóm</option>' + A.groups.map(g => '<option value="' + esc(g.group_id) + '">' + esc(g.group_name) + '</option>').join('') + '</select>' +
-      '<select id="f-status"><option value="">Mọi trạng thái</option><option value="ACTIVE">Hoạt động</option><option value="LOCKED">Bị khoá</option><option value="DISABLED">Vô hiệu</option><option value="TO_GRADE">Có bài chờ chấm</option></select></div>' +
-      '<div id="cand-table"></div>';
+      '<select id="f-status"><option value="">Đang dùng (ẩn lưu trữ)</option><option value="ACTIVE">Hoạt động</option><option value="LOCKED">Bị khoá</option><option value="DISABLED">Vô hiệu</option><option value="TO_GRADE">Có bài chờ chấm</option>' +
+      '<option value="ARCHIVED">Đã lưu trữ</option><option value="ALL">Tất cả (gồm lưu trữ)</option></select></div>' +
+      '<div id="cand-table"></div><div id="cand-foot"></div>';
     ['#f-q', '#f-group', '#f-status'].forEach(s => $(s).addEventListener('input', renderCandTable));
     if (can('candidates_edit')) $('#btn-new-cand').onclick = () => editCandidate(null);
     renderCandTable();
@@ -293,7 +294,12 @@
     const list = A.candidates.filter(c =>
       (!q || [c.full_name, c.username, c.email, c.candidate_id].join(' ').toLowerCase().indexOf(q) >= 0) &&
       (!g || c.group_id === g) &&
-      (!st || (st === 'TO_GRADE' ? c.attempts.some(a => a.status === 'SUBMITTED' && !a.graded) : c.status === st)));
+      (st === 'ALL' || (st === 'ARCHIVED' ? c.status === 'ARCHIVED' : c.status !== 'ARCHIVED' &&
+        (!st || (st === 'TO_GRADE' ? c.attempts.some(a => a.status === 'SUBMITTED' && !a.graded) : c.status === st)))));
+    const nArc = A.candidates.filter(c => c.status === 'ARCHIVED').length;
+    $('#cand-foot').innerHTML = nArc && st !== 'ARCHIVED' && st !== 'ALL'
+      ? '<p class="sub" style="margin-top:-12px">' + nArc + ' ứng viên đã lưu trữ đang được ẩn · <a href="#" id="show-arc">Xem</a></p>' : '';
+    if ($('#show-arc')) $('#show-arc').onclick = e => { e.preventDefault(); $('#f-status').value = 'ARCHIVED'; renderCandTable(); };
     $('#cand-table').innerHTML = table(['Ứng viên', 'Nhóm', 'Khung giờ làm bài', 'Tài khoản', 'Bài test', ''], list.map(c => [
       '<b>' + esc(c.full_name) + '</b><div class="sub">' + esc(c.candidate_id) + ' · ' + esc(c.username) + (c.email ? ' · ' + esc(c.email) : '') + '</div>',
       esc(c.group_name || c.group_id),
@@ -301,12 +307,22 @@
       pill(c.status) + (c.failed_logins ? '<div class="sub">sai MK ' + c.failed_logins + ' lần</div>' : ''),
       c.attempts.map(a => '<button class="chip" data-att="' + esc(c.candidate_id) + '|' + esc(a.test_id) + '">' + esc(a.test_id) + ' ' + pill(a.status) +
         (a.status === 'SUBMITTED' ? ' <b>' + (a.total_score == null ? 0 : a.total_score) + '/' + (a.max_score == null ? '?' : a.max_score) + '</b>' + (a.graded ? ' ✓' : '') : '') + '</button>').join(''),
-      can('candidates_edit') ? '<div class="actions"><button class="btn xs" data-edit="' + esc(c.candidate_id) + '">Sửa</button>' +
+      !can('candidates_edit') ? '' : c.status === 'ARCHIVED'
+        ? '<div class="actions"><button class="btn xs" data-restore="' + esc(c.candidate_id) + '">Khôi phục</button>' +
+          (isAdmin() ? '<button class="btn xs danger" data-del="' + esc(c.candidate_id) + '">Xoá vĩnh viễn</button>' : '') + '</div>'
+        : '<div class="actions"><button class="btn xs" data-edit="' + esc(c.candidate_id) + '">Sửa</button>' +
         '<button class="btn xs" data-pw="' + esc(c.candidate_id) + '">Cấp lại MK</button>' +
         (c.status === 'DISABLED' || c.status === 'LOCKED'
           ? '<button class="btn xs" data-status="' + esc(c.candidate_id) + '|ACTIVE">' + (c.status === 'LOCKED' ? 'Mở khoá' : 'Kích hoạt') + '</button>'
-          : '<button class="btn xs danger" data-status="' + esc(c.candidate_id) + '|DISABLED">Vô hiệu</button>') + '</div>' : ''
-    ]));
+          : '<button class="btn xs danger" data-status="' + esc(c.candidate_id) + '|DISABLED">Vô hiệu</button>') +
+        '<button class="btn xs ghost" data-arc="' + esc(c.candidate_id) + '" title="Ẩn khỏi danh sách và Tổng quan">Lưu trữ</button></div>'
+    ]), i => list[i].status === 'ARCHIVED' ? 'archived' : '');
+    $$('[data-arc]').forEach(b => b.onclick = () => archiveCandidate(A.candidates.find(c => c.candidate_id === b.dataset.arc)));
+    $$('[data-restore]').forEach(b => b.onclick = async () => {
+      const r = await call('adminSetCandidateStatus', { candidate_id: b.dataset.restore, status: 'ACTIVE' });
+      if (r.ok) { toast('Đã khôi phục ' + b.dataset.restore, 'ok'); refreshCandidates(); }
+    });
+    $$('[data-del]').forEach(b => b.onclick = () => deleteCandidate(A.candidates.find(c => c.candidate_id === b.dataset.del)));
     $$('[data-edit]').forEach(b => b.onclick = () => editCandidate(A.candidates.find(c => c.candidate_id === b.dataset.edit)));
     $$('[data-pw]').forEach(b => b.onclick = () => resetCandidatePw(A.candidates.find(c => c.candidate_id === b.dataset.pw)));
     $$('[data-status]').forEach(b => b.onclick = () => setCandidateStatus(...b.dataset.status.split('|')));
@@ -383,6 +399,31 @@
     const r = await call('adminResetPassword', { candidate_id: c.candidate_id }); if (!r.ok) return;
     await showCredentials('Mật khẩu mới', r.username, r.password, c.open_until ? 'Hạn chót: ' + fmt(c.open_until) : '');
     refreshCandidates();
+  }
+
+  async function archiveCandidate(c) {
+    const live = c.attempts.filter(a => a.status === 'IN_PROGRESS');
+    const ok = await confirmBox('Lưu trữ ' + c.candidate_id + '?',
+      '<p><b>' + esc(c.full_name) + '</b> sẽ bị ẩn khỏi danh sách ứng viên và trang Tổng quan, không đăng nhập được nữa.</p>' +
+      (live.length ? '<p class="notice">Đang làm dở <b>' + live.map(a => esc(a.test_id)).join(', ') + '</b>: bài sẽ được <b>nộp luôn</b>.</p>' : '') +
+      '<p class="sub">Bài làm và điểm vẫn giữ nguyên. Xem lại bằng bộ lọc <b>Đã lưu trữ</b>; có thể <b>Khôi phục</b> bất cứ lúc nào.</p>', 'Lưu trữ');
+    if (!ok) return;
+    const r = await call('adminSetCandidateStatus', { candidate_id: c.candidate_id, status: 'ARCHIVED' });
+    if (r.ok) { toast('Đã lưu trữ ' + c.candidate_id, 'ok'); refreshCandidates(); }
+  }
+
+  function deleteCandidate(c) {
+    const n = c.attempts.filter(a => a.status !== 'NEW').length;
+    return modal('Xoá vĩnh viễn ' + c.candidate_id + '?',
+      '<p>Xoá hẳn <b>' + esc(c.full_name) + '</b> (' + esc(c.username) + ')' + (n ? ' cùng <b>' + n + ' lượt làm bài</b>, toàn bộ câu trả lời, điểm và file đã nộp' : '') + '.</p>' +
+      '<p class="notice"><b>Không khôi phục được.</b> Nếu chỉ muốn ẩn đi, hãy giữ ở trạng thái Lưu trữ.</p>' +
+      '<label>Gõ <b class="mono">' + esc(c.candidate_id) + '</b> để xác nhận<input id="del-confirm" autocomplete="off"></label><div class="error" id="del-err"></div>',
+      [{ label: 'Huỷ', value: null }, { label: 'Xoá vĩnh viễn', kind: 'primary danger', onClick: async () => {
+        const r = await api('adminDeleteCandidate', { candidate_id: c.candidate_id, confirm: $('#del-confirm').value });
+        if (!r.ok) { $('#del-err').textContent = errText(r); return false; }
+        A.candidates = A.candidates.filter(x => x.candidate_id !== c.candidate_id);
+        toast('Đã xoá ' + c.candidate_id, 'ok'); refreshCandidates();
+      } }], 'md');
   }
 
   async function setCandidateStatus(id, status) {
@@ -471,7 +512,7 @@
     const r = await call('adminListTests'); if (!r.ok) return;
     $('#panel').innerHTML = '<div class="panel-head"><h1>Bài test</h1></div>' +
       table(['Mã', 'Tên bài test', 'Thời lượng', 'Số câu', 'Điểm tối đa', 'Nhóm', 'Đang làm / Đã nộp', 'Trạng thái', ''], r.tests.map(t => [
-        '<span class="mono">' + esc(t.test_id) + '</span>', esc(t.test_name) + '<div class="sub">Import ' + fmt(t.imported_at) + '</div>',
+        '<span class="mono">' + esc(t.test_id) + '</span>', esc(t.test_name) + '<div class="sub">Import ' + fmt(t.imported_at) + (t.upload_folder ? ' · 📁 thư mục riêng' : '') + '</div>',
         t.duration_min + ' phút', String(t.question_count), String(t.max_score), t.groups.map(esc).join(', ') || '<span class="sub">chưa gán</span>',
         t.in_progress + ' / ' + t.submitted, t.active ? pill('ACTIVE') : pill('DISABLED'),
         '<div class="actions">' + (can('tests_view', 'tests_manage') ? '<button class="btn xs" data-preview="' + esc(t.test_id) + '">Xem đề</button>' : '') +
@@ -498,14 +539,27 @@
       '<div class="quick" aria-label="Chọn nhanh (phút)">' + chips + '</div>' +
       '<span class="help">Tính từ lúc ứng viên bấm Bắt đầu. Áp dụng cho người <b>bắt đầu sau khi lưu</b>' +
       (t.in_progress ? '; <b>' + t.in_progress + ' người đang làm</b> giữ hạn nộp cũ (dùng <b>Gia hạn</b> ở Tổng quan nếu cần)' : '') + '.</span>' +
+      '<label>Thư mục lưu file nộp (riêng bài này)<input id="t-folder" placeholder="Để trống = theo Cấu hình" value="' + esc(t.upload_folder || '') + '">' +
+      '<span class="help" id="t-folder-info">Đang kiểm tra…</span></label>' +
       '<label>Hướng dẫn làm bài<textarea id="t-ins" rows="9" maxlength="5000">' + esc(t.instructions) + '</textarea>' +
       '<span class="help">Hiện ở màn hình trước khi ứng viên bấm Bắt đầu. Hỗ trợ gạch đầu dòng (-), **in đậm**. Nếu có ghi số phút, nhớ sửa cho khớp.</span></label>' +
       '<p class="notice" style="margin-top:16px">Import lại file đề sẽ ghi đè tên, thời lượng và hướng dẫn theo nội dung file.</p><div class="error" id="t-err"></div>',
       [{ label: 'Huỷ', value: null }, { label: 'Lưu', kind: 'primary', onClick: async () => {
-        const x = await api('adminSaveTest', { test: { test_id: t.test_id, test_name: $('#t-name').value, duration_min: Number($('#t-dur').value), instructions: $('#t-ins').value } });
+        const x = await api('adminSaveTest', { test: { test_id: t.test_id, test_name: $('#t-name').value, duration_min: Number($('#t-dur').value), instructions: $('#t-ins').value, upload_folder: $('#t-folder').value.trim() } });
         if (!x.ok) { $('#t-err').textContent = errText(x); return false; }
         toast('Đã lưu bài test', 'ok'); viewTests();
       } }], 'md');
+    const SRC = { test: 'riêng bài này', settings: 'theo Cấu hình', auto: 'thư mục tự tạo', input: 'riêng bài này' };
+    let fT = null;
+    const checkFolder = async () => {
+      const v = $('#t-folder').value.trim(), el = $('#t-folder-info'); if (!el) return;
+      const x = await api('adminCheckFolder', { folder: v });
+      if (!$('#t-folder-info')) return;
+      el.innerHTML = x.ok ? (v ? '✓ ' : 'Đang dùng ' + SRC[x.source] + ': ') + (x.url ? '<a href="' + esc(x.url) + '" target="_blank" rel="noopener">📁 ' + esc(x.name) + '</a>' : '📁 ' + esc(x.name))
+        : '<span style="color:var(--err)">' + esc(errText(x)) + '</span>';
+    };
+    $('#t-folder').oninput = () => { clearTimeout(fT); fT = setTimeout(checkFolder, 600); };
+    checkFolder();
     const markChip = () => $$('[data-min]').forEach(b => b.classList.toggle('on', b.dataset.min === $('#t-dur').value));
     $$('[data-min]').forEach(b => b.onclick = () => { $('#t-dur').value = b.dataset.min; markChip(); });
     $('#t-dur').oninput = markChip;
@@ -819,6 +873,13 @@
       '<button class="btn ghost danger" id="s-logo-rm"' + (r.logo ? '' : ' disabled') + '>Bỏ logo</button></div>' +
       '<p class="muted small">PNG / JPG / WebP / SVG, nên dùng logo nền trong suốt. Ảnh được thu nhỏ còn cao tối đa 120 px trước khi lưu.</p>' +
       '<div class="actions"><button class="btn primary" id="s-brand-save">Lưu thương hiệu</button></div></div></div></section>' +
+      // --- thư mục lưu file nộp
+      '<section class="cfg"><h2>Lưu file nộp</h2><p class="muted small">Thư mục Google Drive mặc định chứa file ứng viên đính kèm (mỗi ứng viên 1 thư mục con). Bài test có thể đặt thư mục riêng ở <b>Bài test &amp; Import → Sửa</b>.</p>' +
+      '<div class="folder-now" id="fd-now"></div>' +
+      '<label>ID hoặc link thư mục Google Drive<input id="s-folder" placeholder="https://drive.google.com/drive/folders/… hoặc ID" value="' + esc(r.upload.mode === 'custom' ? r.upload.id : '') + '">' +
+      '<span class="help">Chia sẻ thư mục cho tài khoản chủ Apps Script với quyền <b>Người chỉnh sửa</b>. Để trống = dùng thư mục tự tạo. File đã nộp trước đó vẫn ở chỗ cũ.</span></label>' +
+      '<div class="actions" style="margin-top:12px"><button class="btn ghost" id="s-folder-check">Kiểm tra</button><button class="btn primary" id="s-folder-save">Lưu thư mục</button></div>' +
+      (r.test_folder_count ? '<p class="sub" style="margin-top:10px">' + r.test_folder_count + ' bài test đang dùng thư mục riêng.</p>' : '') + '</section>' +
       // --- phân quyền
       '<section class="cfg"><h2>Phân quyền</h2><p class="muted small"><b>Quản trị viên</b> luôn có toàn quyền, gồm cả quản lý tài khoản quản trị và trang Cấu hình.</p>' +
       '<div class="tbl"><table class="perm"><thead><tr><th>Quyền</th><th>Quản trị viên</th>' + roles.map(k => '<th>' + esc(r.role_label[k]) + '</th>').join('') + '</tr></thead><tbody>' +
@@ -838,6 +899,21 @@
       (r.updated_at ? vRow('Cấu hình sửa lần cuối', fmt(r.updated_at) + ' · ' + esc(r.updated_by)) : '') +
       '</table></div></section>';
 
+    const drawFolder = u => {
+      $('#fd-now').innerHTML = '<span class="pill ' + (u.mode === 'custom' ? 'active' : '') + '">' + (u.mode === 'custom' ? 'Chỉ định' : 'Tự tạo') + '</span> ' +
+        (u.url ? '<a href="' + esc(u.url) + '" target="_blank" rel="noopener">📁 ' + esc(u.name) + '</a>' : '📁 ' + esc(u.name)) +
+        (u.id ? ' <span class="sub mono">' + esc(u.id) + '</span>' : '') + (u.error ? '<div class="error">' + esc(u.error) + '</div>' : '');
+    };
+    drawFolder(r.upload);
+    $('#s-folder-check').onclick = async () => {
+      const v = $('#s-folder').value.trim(); if (!v) return toast('Để trống = dùng thư mục tự tạo', 'ok');
+      const x = await api('adminCheckFolder', { folder: v });
+      if (x.ok) toast('Mở được: ' + x.name, 'ok'); else toast(errText(x), 'err');
+    };
+    $('#s-folder-save').onclick = async () => {
+      const x = await call('adminSaveSettings', { upload_folder: $('#s-folder').value.trim() }); if (!x.ok) return;
+      drawFolder(x.upload); toast(x.upload.mode === 'custom' ? 'Đã lưu: ' + x.upload.name : 'Đã chuyển về thư mục tự tạo', 'ok');
+    };
     let logo = r.logo || '';
     const drawLogo = () => { $('#logo-box').innerHTML = logo ? '<img alt="logo" src="' + esc(logo) + '">' : '<span class="brand">' + esc($('#s-brand').value || 'ROUTINE') + '</span>'; $('#s-logo-rm').disabled = !logo; };
     drawLogo();
