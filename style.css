@@ -8,6 +8,9 @@
 html, body { margin: 0; height: 100%; }
 body { font-family: var(--font); color: var(--ink); background: var(--bg); font-size: 15px; line-height: 1.55; }
 .hidden { display: none !important; }
+.boot { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; color: var(--muted); font-size: 14px; }
+.spinner { width: 28px; height: 28px; border: 2.5px solid var(--line); border-top-color: var(--ink); border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
 .muted { color: var(--muted); }
 h1 { font-size: 26px; margin: 6px 0 8px; font-weight: 600; letter-spacing: -0.01em; }
 h2 { font-size: 20px; margin: 4px 0 12px; font-weight: 600; }
@@ -69,6 +72,8 @@ input:focus { outline: 2px solid var(--ink); outline-offset: -1px; }
 .qpane { overflow-y: auto; padding: 28px 40px 80px; }
 .qcard { max-width: 860px; margin: 0 auto; }
 .q-meta { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.lvl { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px; letter-spacing: .04em; text-transform: none; margin-right: 6px; }
+.lvl.l1 { background: var(--soft); color: var(--muted); } .lvl.l2 { background: #e8effc; color: #2c4f9e; } .lvl.l3 { background: #f6e6f7; color: #7b2d84; }
 .q-context { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 18px; margin-bottom: 14px; font-size: 14px; }
 .q-context p:last-child, .q-prompt p:last-child { margin-bottom: 0; }
 .q-prompt { font-weight: 500; margin-bottom: 16px; }
@@ -102,6 +107,13 @@ input:focus { outline: 2px solid var(--ink); outline-offset: -1px; }
 
 .q-foot { display: flex; justify-content: space-between; margin-top: 24px; }
 
+/* Lớp che khi rời màn hình làm bài */
+.away { position: fixed; inset: 60px 0 0 0; z-index: 40; background: rgba(246, 245, 242, .55); backdrop-filter: blur(9px); -webkit-backdrop-filter: blur(9px); display: flex; align-items: center; justify-content: center; padding: 20px; }
+.away-box { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); padding: 28px 32px; max-width: 440px; text-align: center; box-shadow: 0 12px 40px rgba(0,0,0,.08); }
+.away-box h2 { margin: 6px 0 10px; }
+.away-ico { font-size: 28px; }
+#away-timer { font-family: var(--mono); }
+.exam.blurred { filter: blur(6px); pointer-events: none; user-select: none; }
 .modal { position: fixed; inset: 0; background: rgba(20, 20, 20, .45); display: flex; align-items: center; justify-content: center; z-index: 50; padding: 20px; }
 .modal-box { background: #fff; border-radius: var(--radius); padding: 28px; max-width: 480px; width: 100%; }
 .modal-box h2 { margin-top: 0; }

@@ -40,8 +40,16 @@ table.data tr.err td { background: #fdf1f0; }
 .chip { display: inline-flex; gap: 6px; align-items: center; border: 1px solid var(--line); background: #fff; border-radius: 6px; padding: 3px 8px; font-size: 12px; margin: 2px 4px 2px 0; cursor: pointer; font-family: inherit; }
 .chip:hover { border-color: var(--ink); }
 
-.modal-box.lg { max-width: 920px; max-height: 88vh; overflow-y: auto; }
-.modal-box.md { max-width: 620px; max-height: 88vh; overflow-y: auto; }
+/* Popup: tiêu đề + nút ✕ luôn ở trên, nút thao tác luôn ở dưới, chỉ phần nội dung cuộn */
+.admin .modal-box { display: flex; flex-direction: column; max-height: 88vh; padding: 0; overflow: hidden; }
+.modal-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 18px 24px 12px; border-bottom: 1px solid var(--soft); flex: none; }
+.modal-head h2 { margin: 0; font-size: 18px; }
+.modal-x { border: 0; background: var(--soft); width: 34px; height: 34px; border-radius: 50%; font-size: 15px; cursor: pointer; flex: none; color: var(--ink); }
+.modal-x:hover { background: var(--ink); color: #fff; }
+.modal-body { padding: 16px 24px; overflow-y: auto; flex: 1 1 auto; min-height: 0; }
+.modal-foot { display: flex; justify-content: flex-end; gap: 10px; padding: 12px 24px 16px; border-top: 1px solid var(--soft); flex: none; background: #fff; }
+.modal-box.lg { max-width: 920px; }
+.modal-box.md { max-width: 620px; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
 .form-grid .full { grid-column: 1 / -1; }
 .presets { display: flex; gap: 6px; margin-top: 6px; }
@@ -80,3 +88,6 @@ details.ctx summary { cursor: pointer; color: var(--muted); font-size: 13px; mar
   .panel { padding: 16px; }
   .g-cols, .form-grid { grid-template-columns: 1fr; }
 }
+
+.lvl { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 500; vertical-align: middle; }
+.lvl.l1 { background: var(--soft); color: var(--muted); } .lvl.l2 { background: #e8effc; color: #2c4f9e; } .lvl.l3 { background: #f6e6f7; color: #7b2d84; }

@@ -16,7 +16,8 @@
 </head>
 <body>
   <!-- ĐĂNG NHẬP -->
-  <section id="view-login" class="view center">
+  <div id="boot" class="boot" aria-live="polite"><div class="spinner"></div><span>Đang tải…</span></div>
+  <section id="view-login" class="view center hidden">
     <form id="login-form" class="card narrow" autocomplete="off">
       <div class="brand">ROUTINE</div>
       <h1>Bài test tuyển dụng</h1>
@@ -73,6 +74,14 @@
         <button class="btn primary" id="submit-btn">Nộp bài</button>
       </div>
     </header>
+    <div id="away" class="away hidden" role="alert">
+      <div class="away-box">
+        <div class="away-ico">⏸</div>
+        <h2>Bạn đã rời khỏi màn hình làm bài</h2>
+        <p>Thời gian vẫn đang chạy: <b id="away-timer">--:--</b></p>
+        <p class="muted">Quay lại cửa sổ này để tiếp tục. Mỗi lần rời màn hình đều được ghi nhận.</p>
+      </div>
+    </div>
     <div class="exam">
       <nav id="qnav" class="qnav" aria-label="Danh sách câu hỏi"></nav>
       <main id="qpane" class="qpane"></main>

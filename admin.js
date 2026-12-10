@@ -61,6 +61,8 @@
   const toLocalInput = iso => { if (!iso) return ''; const d = new Date(iso); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
   const fromLocalInput = v => v ? new Date(v).toISOString() : '';
   const isAdmin = () => A.me && A.me.role === 'ADMIN';
+  const LEVEL = { 1: 'Cơ bản', 2: 'Nâng cao', 3: 'Chuyên sâu' };
+  const lvlTag = l => '<span class="lvl l' + (l || 1) + '">' + LEVEL[l || 1] + '</span>';
   const STATUS = { NEW: 'Chưa làm', IN_PROGRESS: 'Đang làm', SUBMITTED: 'Đã nộp', ACTIVE: 'Hoạt động', LOCKED: 'Bị khoá', DISABLED: 'Vô hiệu' };
   const pill = st => '<span class="pill ' + esc(String(st).toLowerCase()) + '">' + esc(STATUS[st] || st) + '</span>';
   const candidateUrl = () => location.href.replace(/admin\.html.*$/, '').replace(/#.*$/, '');
@@ -77,9 +79,16 @@
       $('#modal-title').textContent = title;
       $('#modal-body').innerHTML = bodyHtml;
       const act = $('#modal-actions'); act.innerHTML = '';
-      const done = v => { $('#modal').classList.add('hidden'); document.removeEventListener('keydown', onKey); resolve(v); };
+      const done = v => {
+        $('#modal').classList.add('hidden'); document.removeEventListener('keydown', onKey);
+        $('#modal-x').onclick = null; $('#modal').onclick = null; resolve(v);
+      };
       const onKey = e => { if (e.key === 'Escape') done(null); };
       document.addEventListener('keydown', onKey);
+      $('#modal-x').onclick = () => done(null);
+      // Popup chỉ để xem (không có form): bấm ra ngoài cũng đóng
+      $('#modal').onclick = e => { if (e.target.id === 'modal' && !$('#modal-body input, #modal-body textarea, #modal-body select')) done(null); };
+      $('#modal-body').scrollTop = 0;
       (buttons || [{ label: 'Đóng', value: null }]).forEach(b => {
         const el = document.createElement('button');
         el.className = 'btn ' + (b.kind || 'ghost'); el.textContent = b.label; el.type = 'button';
@@ -123,6 +132,7 @@
 
   /* ------------------------------ auth ------------------------------ */
   function showView(id) {
+    const boot = document.getElementById('boot'); if (boot) boot.remove();
     $$('.view').forEach(v => v.classList.add('hidden'));
     $('#view-' + id).classList.remove('hidden');
   }
@@ -136,10 +146,10 @@
     $('#login-pass').value = '';
     if (r.role === 'candidate') {   // tài khoản ứng viên → chuyển về trang làm bài
       store.set('rt_token', r.token);
-      location.href = candidateUrl();
+      location.replace(candidateUrl());
       return;
     }
-    A.token = r.token; A.me = r.me; store.set('rt_admin_token', r.token);
+    A.token = r.token; A.me = r.me; store.set('rt_admin_token', r.token); store.set('rt_admin_me', JSON.stringify(r.me));
     afterAuth();
   });
 
@@ -162,7 +172,7 @@
     const p = pwPolicy(newPw); if (p) return p;
     const r = await api('adminChangePassword', { old_password: oldPw, new_password: newPw });
     if (!r.ok) return errText(r);
-    A.me = r.me; return null;
+    A.me = r.me; store.set('rt_admin_me', JSON.stringify(r.me)); return null;
   }
 
   $('#changepw-form').addEventListener('submit', async e => {
@@ -186,7 +196,7 @@
   });
 
   function logout(msg) {
-    A.token = null; A.me = null; store.del('rt_admin_token');
+    A.token = null; A.me = null; store.del('rt_admin_token'); store.del('rt_admin_me');
     $('#modal').classList.add('hidden');
     showView('login');
     $('#login-error').textContent = msg || '';
@@ -298,10 +308,11 @@
           open_until: fromLocalInput($('#c-until').value), notes: $('#c-notes').value };
         const r = await api('adminSaveCandidate', { candidate: payload });
         if (!r.ok) { $('#c-err').textContent = errText(r); return false; }
+        upsertCandidateLocal(r.candidate);   // hiện ngay trên danh sách, không chờ tải lại
         if (r.password) {
           setTimeout(() => showCredentials('Tài khoản ứng viên', r.username, r.password,
-            payload.open_until ? 'Hạn chót: ' + fmt(payload.open_until) : '').then(viewCandidates), 0);
-        } else { toast('Đã lưu', 'ok'); viewCandidates(); }
+            payload.open_until ? 'Hạn chót: ' + fmt(payload.open_until) : '').then(() => refreshCandidates()), 0);
+        } else { toast('Đã lưu', 'ok'); refreshCandidates(); }
       } }], 'md');
     $$('[data-plus]').forEach(b => b.onclick = () => {
       const base = $('#c-from').value ? new Date($('#c-from').value) : new Date();
@@ -311,17 +322,30 @@
     return p;
   }
 
+  function upsertCandidateLocal(c) {
+    if (!c) return;
+    const i = A.candidates.findIndex(x => x.candidate_id === c.candidate_id);
+    if (i >= 0) A.candidates[i] = c; else A.candidates.unshift(c);
+    if ($('#cand-table')) renderCandTable();
+  }
+  /** Tải lại danh sách ngầm, giữ nguyên bộ lọc đang chọn. */
+  async function refreshCandidates() {
+    const r = await call('adminListCandidates'); if (!r.ok) return;
+    A.candidates = r.candidates;
+    if ($('#cand-table')) renderCandTable();
+  }
+
   async function resetCandidatePw(c) {
     if (!(await confirmBox('Cấp lại mật khẩu?', '<p>Mật khẩu cũ của <b>' + esc(c.full_name) + '</b> sẽ hết hiệu lực. Tài khoản bị khoá sẽ được mở.</p>', 'Cấp lại'))) return;
     const r = await call('adminResetPassword', { candidate_id: c.candidate_id }); if (!r.ok) return;
     await showCredentials('Mật khẩu mới', r.username, r.password, c.open_until ? 'Hạn chót: ' + fmt(c.open_until) : '');
-    viewCandidates();
+    refreshCandidates();
   }
 
   async function setCandidateStatus(id, status) {
     if (status === 'DISABLED' && !(await confirmBox('Vô hiệu hoá tài khoản?', '<p>Ứng viên sẽ bị đăng xuất và không đăng nhập được nữa. Bài đã làm vẫn giữ nguyên.</p>', 'Vô hiệu', true))) return;
     const r = await call('adminSetCandidateStatus', { candidate_id: id, status: status });
-    if (r.ok) { toast('Đã cập nhật', 'ok'); viewCandidates(); }
+    if (r.ok) { toast('Đã cập nhật', 'ok'); refreshCandidates(); }
   }
 
   async function attemptMenu(cid, tid) {
@@ -335,9 +359,9 @@
     if (a.status !== 'NEW') btns.push({ label: a.status === 'SUBMITTED' ? 'Xem & chấm bài' : 'Xem bài đang làm', kind: 'primary', value: 'grade' });
     const v = await modal('Lượt làm bài', info, btns, 'md');
     if (v === 'grade') location.hash = '#grade/' + encodeURIComponent(cid) + '/' + encodeURIComponent(tid);
-    if (v === 'extend' && await extendAttempt(cid, tid)) viewCandidates();
+    if (v === 'extend' && await extendAttempt(cid, tid)) refreshCandidates();
     if (v === 'reset' && await confirmBox('Cho làm lại từ đầu?', '<p>Toàn bộ câu trả lời, điểm và file đính kèm của lượt này sẽ bị xoá. Không hoàn tác được.</p>', 'Xoá & cho làm lại', true)) {
-      const r = await call('adminResetAttempt', { candidate_id: cid, test_id: tid }); if (r.ok) { toast('Đã xoá lượt làm bài', 'ok'); viewCandidates(); }
+      const r = await call('adminResetAttempt', { candidate_id: cid, test_id: tid }); if (r.ok) { toast('Đã xoá lượt làm bài', 'ok'); refreshCandidates(); }
     }
   }
 
@@ -508,7 +532,7 @@
   async function previewTest(id) {
     const r = await call('adminPreviewTest', { test_id: id }); if (!r.ok) return;
     const body = '<p class="muted">' + r.questions.length + ' câu · ' + r.test.duration_min + ' phút</p><div class="small">' + md(r.test.instructions) + '</div>' +
-      r.questions.map((q, i) => '<div class="g-item"><h3>' + (i + 1) + '. ' + esc(q.question_id) + ' · ' + esc(q.title) + ' <span class="sub">(' + esc(q.type) + ', ' + q.max_score + ' điểm' +
+      r.questions.map((q, i) => '<div class="g-item"><h3>' + (i + 1) + '. ' + esc(q.question_id) + ' · ' + esc(q.title) + ' ' + lvlTag(q.level) + ' <span class="sub">(' + esc(q.type) + ', ' + q.max_score + ' điểm' +
         (q.allow_attachment ? ', ≤' + q.allow_attachment + ' file' : '') + ')</span></h3>' + (q.section ? '<div class="sub">' + esc(q.section) + '</div>' : '') +
         (q.context ? md(q.context) : '') + '<div><b>' + md(q.prompt) + '</b></div>' +
         (q.options.length ? q.options.map((o, j) => { const L = String.fromCharCode(65 + j); return '<div class="g-opt' + (String(q.answer_key).split(',').indexOf(L) >= 0 ? ' key' : '') + '">' + L + '. ' + esc(o) + '</div>'; }).join('') : '') +
@@ -527,6 +551,7 @@
       '<div class="small">Bắt đầu ' + fmt(a.started_at) + '<br>Nộp ' + fmt(a.submitted_at) + '<br>Rời tab <b>' + (a.tab_switch_count || 0) + '</b> lần' +
       (a.graded_by ? '<br>Chấm bởi ' + esc(a.graded_by) + ' lúc ' + fmt(a.graded_at) : '') + '</div></div>' +
       (canGrade ? '' : '<div class="notice">Ứng viên chưa nộp bài. Bạn đang xem bản lưu tự động; chỉ chấm được sau khi nộp.</div>') +
+      '<div id="g-break"></div>' +
       '<div id="g-items"></div>' +
       '<div class="g-foot"><div class="g-total" id="g-total"></div>' + (canGrade ? '<div class="actions"><button class="btn ghost" id="g-draft">Lưu nháp</button><button class="btn primary" id="g-done">Lưu & hoàn tất chấm</button></div>' : '') + '</div>';
 
@@ -545,7 +570,7 @@
       if (it.attachments.length) ans += '<div style="margin-top:8px">' + it.attachments.map(f =>
         '<button class="chip" data-file="' + esc(f.id) + '" data-name="' + esc(f.name) + '">📎 ' + esc(f.name) + ' · ' + Math.max(1, Math.round(f.size / 1024)) + ' KB</button>').join('') + '</div>';
       const isMcq = it.type.indexOf('mcq') === 0;
-      return '<div class="g-item"><h3>' + (i + 1) + '. ' + esc(it.title || it.question_id) + ' <span class="sub">' + esc(it.question_id) + ' · ' + esc(it.type) + ' · tối đa ' + it.max_score + ' điểm</span></h3>' +
+      return '<div class="g-item"><h3>' + (i + 1) + '. ' + esc(it.title || it.question_id) + ' ' + lvlTag(it.level) + ' <span class="sub">' + esc(it.question_id) + ' · ' + esc(it.type) + ' · tối đa ' + it.max_score + ' điểm</span></h3>' +
         (it.section ? '<div class="sub">' + esc(it.section) + '</div>' : '') +
         (it.context ? '<details class="ctx"><summary>Xem dữ liệu đề bài</summary>' + md(it.context) + '</details>' : '') +
         '<div class="small">' + md(it.prompt) + '</div>' +
@@ -561,7 +586,11 @@
       return s + (v === '' ? (it.auto_score || 0) : Number(v) || 0); }, 0);
     const maxAll = r.items.reduce((s, it) => s + (it.max_score || 0), 0);
     const ungraded = () => r.items.filter((it, i) => it.type.indexOf('mcq') !== 0 && $('[data-score="' + i + '"]').value === '').length;
-    const refresh = () => { $('#g-total').textContent = 'Tổng: ' + total() + ' / ' + maxAll + (canGrade && ungraded() ? ' · còn ' + ungraded() + ' câu tự luận chưa chấm' : ''); };
+    const scoreOf = (it, i) => { const v = $('[data-score="' + i + '"]').value; return v === '' ? (it.auto_score || 0) : (Number(v) || 0); };
+    const refresh = () => {
+      $('#g-total').textContent = 'Tổng: ' + total() + ' / ' + maxAll + (canGrade && ungraded() ? ' · còn ' + ungraded() + ' câu tự luận chưa chấm' : '');
+      $('#g-break').innerHTML = breakdownHtml(r.items, scoreOf, canGrade && ungraded() > 0);
+    };
     $$('[data-score]').forEach(el => el.addEventListener('input', refresh)); refresh();
     $$('[data-file]').forEach(b => b.onclick = () => downloadFile(b.dataset.file, b.dataset.name));
 
@@ -576,6 +605,34 @@
       if (x.ok) { toast((final ? 'Đã hoàn tất chấm. ' : 'Đã lưu nháp. ') + 'Tổng ' + x.total_score + '/' + x.max_score, 'ok'); if (final) location.hash = '#dashboard'; }
     };
     if (canGrade) { $('#g-draft').onclick = () => save(false); $('#g-done').onclick = () => save(true); }
+  }
+
+  /** Bảng điểm theo nhóm × mức độ + xếp loại gợi ý. */
+  function breakdownHtml(items, scoreOf, provisional) {
+    const secs = [], cell = {}, lv = { 1: [0, 0], 2: [0, 0], 3: [0, 0] };
+    items.forEach((it, i) => {
+      const sec = it.section || '(Khác)', l = it.level || 1, k = sec + '|' + l, s = scoreOf(it, i);
+      if (secs.indexOf(sec) < 0) secs.push(sec);
+      cell[k] = cell[k] || [0, 0]; cell[k][0] += s; cell[k][1] += it.max_score || 0;
+      lv[l][0] += s; lv[l][1] += it.max_score || 0;
+    });
+    const pct = a => a && a[1] ? Math.round(a[0] / a[1] * 100) : null;
+    const fmtCell = a => a && a[1] ? '<b>' + a[0] + '</b>/' + a[1] + ' <span class="sub">(' + pct(a) + '%)</span>' : '<span class="sub">—</span>';
+    const p1 = pct(lv[1]), p2 = pct(lv[2]), p3 = pct(lv[3]);
+    let cls = '—', note = '';
+    if (p1 != null) {
+      if (p1 < 60) { cls = 'Chưa đạt nền tảng'; note = 'Cơ bản < 60%'; }
+      else if (p2 == null || p2 < 50) { cls = 'Cơ bản'; note = 'Vững câu cơ bản, chưa vượt câu nâng cao'; }
+      else if (p3 == null || p3 < 50) { cls = 'Khá'; note = 'Nâng cao ≥ 50%, chuyên sâu < 50%'; }
+      else { cls = 'Giỏi'; note = 'Chuyên sâu ≥ 50%'; }
+    }
+    return '<div class="g-item"><div class="panel-head" style="margin:0 0 8px"><h3 style="margin:0">Phân loại theo mức độ</h3>' +
+      '<div><span class="pill ' + (cls === 'Giỏi' ? 'ok' : cls === 'Khá' ? 'active' : cls === 'Chưa đạt nền tảng' ? 'bad' : 'warn') + '" style="font-size:14px;padding:4px 12px">' + cls + '</span>' +
+      (provisional ? ' <span class="sub">tạm tính (còn câu chưa chấm)</span>' : '') + '</div></div>' +
+      '<div class="tbl-wrap" style="margin:0"><table class="data"><thead><tr><th>Nhóm năng lực</th><th>' + LEVEL[1] + '</th><th>' + LEVEL[2] + '</th><th>' + LEVEL[3] + '</th></tr></thead><tbody>' +
+      secs.map(s => '<tr><td>' + esc(s) + '</td>' + [1, 2, 3].map(l => '<td>' + fmtCell(cell[s + '|' + l]) + '</td>').join('') + '</tr>').join('') +
+      '<tr><td><b>Tổng theo mức độ</b></td>' + [1, 2, 3].map(l => '<td>' + fmtCell(lv[l]) + '</td>').join('') + '</tr></tbody></table></div>' +
+      '<p class="sub" style="margin:8px 0 0">Gợi ý: Cơ bản &lt; 60% → Chưa đạt nền tảng · Nâng cao ≥ 50% → Khá · Chuyên sâu ≥ 50% → Giỏi. ' + esc(note) + '</p></div>';
   }
 
   async function downloadFile(id, name) {
@@ -640,13 +697,20 @@
     load();
   }
 
+  // Đánh thức Apps Script ngay khi mở trang (giảm độ trễ khởi động ở thao tác đầu tiên)
+  try { if (CFG.API_URL && !/PASTE_DEPLOYMENT_ID/.test(CFG.API_URL)) fetch(CFG.API_URL, { method: 'GET', mode: 'no-cors', cache: 'no-store' }).catch(() => {}); } catch (e) {}
   /* ------------------------------ boot ------------------------------ */
   (async function boot() {
     if (!CFG.API_URL || /PASTE_DEPLOYMENT_ID/.test(CFG.API_URL)) { $('#login-error').textContent = 'Chưa cấu hình API_URL trong config.js.'; return; }
     A.token = store.get('rt_admin_token');
     if (!A.token) return showView('login');
+    // Có sẵn thông tin phiên (vừa đăng nhập ở trang chính) → hiện ngay, xác nhận lại với server chạy ngầm
+    let cached = null; try { cached = JSON.parse(store.get('rt_admin_me') || 'null'); } catch (e) {}
+    if (cached) { A.me = cached; afterAuth(); }
     const r = await api('adminMe');
-    if (!r.ok) return logout();
-    A.me = r.me; afterAuth();
+    if (!r.ok) return logout(r.error === 'SESSION_EXPIRED' ? '' : errText(r));
+    const changed = !cached || cached.must_change_pw !== r.me.must_change_pw || cached.role !== r.me.role;
+    A.me = r.me; store.set('rt_admin_me', JSON.stringify(r.me));
+    if (changed) afterAuth();
   })();
 })();

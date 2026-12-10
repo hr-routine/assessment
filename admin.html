@@ -14,7 +14,8 @@
 </head>
 <body class="admin">
   <!-- ĐĂNG NHẬP -->
-  <section id="view-login" class="view center">
+  <div id="boot" class="boot" aria-live="polite"><div class="spinner"></div><span>Đang tải…</span></div>
+  <section id="view-login" class="view center hidden">
     <form id="login-form" class="card narrow" autocomplete="off">
       <div class="brand">ROUTINE</div>
       <h1>Quản trị bài test</h1>
@@ -65,9 +66,9 @@
 
   <div id="modal" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-box" id="modal-box">
-      <h2 id="modal-title"></h2>
-      <div id="modal-body"></div>
-      <div class="row-end" id="modal-actions"></div>
+      <div class="modal-head"><h2 id="modal-title"></h2><button type="button" class="modal-x" id="modal-x" aria-label="Đóng" title="Đóng (Esc)">✕</button></div>
+      <div class="modal-body" id="modal-body"></div>
+      <div class="modal-foot" id="modal-actions"></div>
     </div>
   </div>
   <div id="toast" class="toast hidden"></div>

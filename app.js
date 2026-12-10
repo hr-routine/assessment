@@ -48,7 +48,8 @@
       res = await fetch(CFG.API_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },   // tránh CORS preflight với Apps Script
-        body: JSON.stringify(Object.assign({ action: action, token: S.token, test_id: S.testId }, payload || {}))
+        body: JSON.stringify(Object.assign({ action: action, token: S.token, test_id: S.testId }, payload || {})),
+        keepalive: !!S.unloading   // trang đang đóng → trình duyệt vẫn gửi nốt yêu cầu lưu
       });
     } catch (e) { return { ok: false, error: 'NETWORK' }; }
     let j;
@@ -61,6 +62,7 @@
 
   /* ---------------- views ---------------- */
   function show(id) {
+    const boot = document.getElementById('boot'); if (boot) boot.remove();
     document.querySelectorAll('.view').forEach(v => v.classList.add('hidden'));
     $('#view-' + id).classList.remove('hidden');
     window.scrollTo(0, 0);
@@ -127,9 +129,11 @@
       return;
     }
     $('#login-pass').value = '';
-    if (r.role === 'admin') {   // tài khoản quản trị → chuyển sang trang quản trị
+    if (r.role === 'admin') {   // tài khoản quản trị → chuyển thẳng sang trang quản trị, mang theo thông tin phiên
       store.set('rt_admin_token', r.token);
-      location.href = 'admin.html';
+      store.set('rt_admin_me', JSON.stringify(r.me));
+      btn.disabled = true; btn.textContent = 'Đang vào trang quản trị…';
+      location.replace('admin.html');
       return;
     }
     S.token = r.token; store.set('rt_token', r.token);
@@ -145,6 +149,7 @@
   });
 
   function resetSession(msg) {
+    Object.keys(S.pending || {}).forEach(k => clearTimeout(S.pending[k])); S.pending = {};
     S.token = null; S.testId = null; S.data = null; store.del('rt_token');
     clearInterval(S.timerId);
     show('login');
@@ -152,6 +157,7 @@
   }
 
   /* ---------------- danh sách bài test trong nhóm ---------------- */
+  const LEVEL = { 1: 'Cơ bản', 2: 'Nâng cao', 3: 'Chuyên sâu' };
   const STATUS_LABEL = { NEW: 'Chưa làm', IN_PROGRESS: 'Đang làm', SUBMITTED: 'Đã nộp' };
   const fmt = iso => iso ? new Date(iso).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' }) : '';
 
@@ -163,6 +169,10 @@
     const w = r.window;
     $('#list-window').textContent = w.state === 'WINDOW_CLOSED' ? 'Đã hết hạn làm bài (' + fmt(w.open_until) + ').'
       : (w.open_until ? 'Hạn chót bắt đầu và nộp bài: ' + fmt(w.open_until) + '.' : '');
+    try {   // bài đã nộp → xoá bản nháp còn sót trên máy
+      const done = r.tests.filter(t => t.status === 'SUBMITTED').map(t => ':' + t.test_id + ':');
+      Object.keys(localStorage).filter(k => k.indexOf('rt_draft:') === 0 && done.some(x => k.indexOf(x) > 0)).forEach(k => localStorage.removeItem(k));
+    } catch (e) {}
     const host = $('#test-list');
     if (!r.tests.length) { host.innerHTML = '<p class="muted">Bạn chưa được cấp bài test nào.</p>'; show('list'); return; }
     host.innerHTML = r.tests.map(t => {
@@ -188,7 +198,7 @@
   function route(r) {
     S.data = r;
     S.offset = new Date(r.server_time).getTime() - Date.now();
-    if (r.status === 'SUBMITTED') { $('#done-title').textContent = 'Đã nộp: ' + r.test.test_name; return show('done'); }
+    if (r.status === 'SUBMITTED') { draft.clear(); $('#done-title').textContent = 'Đã nộp: ' + r.test.test_name; return show('done'); }
     if (r.status === 'IN_PROGRESS') return startExam(r);
     $('#intro-hello').textContent = r.window && r.window.open_until ? 'Hạn chót: ' + fmt(r.window.open_until) : '';
     $('#start-btn').disabled = r.window && r.window.state !== 'OPEN';
@@ -216,6 +226,13 @@
   function startExam(r) {
     S.answers = r.answers || {};
     S.editors = {};
+    S.netErr = false;
+    // Bản nháp trên máy: đoạn đã gõ nhưng chưa kịp lưu (đóng tab, mất mạng, hết phiên…)
+    const local = draft.all();
+    const restore = Object.keys(local).filter(qid => r.questions.some(q => q.question_id === qid) &&
+      local[qid] !== ((S.answers[qid] || {}).answer || ''));
+    Object.keys(local).forEach(qid => { if (restore.indexOf(qid) < 0) draft.drop(qid); });
+    S.restore = {}; restore.forEach(qid => S.restore[qid] = local[qid]);
     $('#exam-title').textContent = r.test.test_name;
     const pane = $('#qpane'); pane.innerHTML = '';
     r.questions.forEach((q, i) => pane.appendChild(buildQuestion(q, i)));
@@ -223,6 +240,12 @@
     goTo(0);
     show('exam');
     startTimer();
+    if (restore.length) {
+      restore.forEach(qid => queueSave(qid, 300));
+      refreshNav();
+      toast('Đã khôi phục ' + restore.length + ' câu trả lời chưa kịp lưu ở lần trước.', 'ok');
+    }
+    S.restore = {};
   }
 
   function buildNav() {
@@ -276,7 +299,7 @@
     const total = S.data.questions.length;
     card.innerHTML =
       '<div class="q-meta"><span>Câu ' + (i + 1) + '/' + total + (q.section ? ' · ' + esc(q.section) : '') + '</span>' +
-      '<span>' + esc(q.max_score) + ' điểm</span></div>' +
+      '<span>' + (q.level > 1 ? '<span class="lvl l' + q.level + '">' + LEVEL[q.level] + '</span> ' : '') + esc(q.max_score) + ' điểm</span></div>' +
       '<h2>' + esc(q.title || '') + '</h2>' +
       (q.context ? '<div class="q-context">' + md(q.context) + '</div>' : '') +
       '<div class="q-prompt">' + md(q.prompt) + '</div>' +
@@ -287,7 +310,7 @@
     card.querySelectorAll('[data-nav]').forEach(b => b.onclick = () => goTo(S.current + Number(b.dataset.nav)));
 
     const host = $('.q-answer', card);
-    const saved = (S.answers[q.question_id] || {}).answer || '';
+    const saved = q.question_id in (S.restore || {}) ? S.restore[q.question_id] : ((S.answers[q.question_id] || {}).answer || '');
     if (q.type === 'mcq_single' || q.type === 'mcq_multi') buildMcq(q, host, saved);
     else if (q.type === 'text') buildRich(q, host, saved);
     else if (q.type === 'code') buildCode(q, host, saved);
@@ -401,9 +424,20 @@
   let navT;
   function refreshNavSoon() { clearTimeout(navT); navT = setTimeout(refreshNav, 400); }
 
+  const draft = {
+    key() { return 'rt_draft:' + ((S.data && S.data.attempt_ref) || ''); },
+    all() { try { return JSON.parse(localStorage.getItem(this.key()) || '{}') || {}; } catch (e) { return {}; } },
+    write(d) { try { Object.keys(d).length ? localStorage.setItem(this.key(), JSON.stringify(d)) : localStorage.removeItem(this.key()); } catch (e) {} },
+    put(qid, v) { if (!S.data || !S.data.attempt_ref) return; const d = this.all(); d[qid] = v; this.write(d); },
+    drop(qid, v) { const d = this.all(); if (qid in d && (v === undefined || d[qid] === v)) { delete d[qid]; this.write(d); } },
+    clear() { try { localStorage.removeItem(this.key()); } catch (e) {} }
+  };
+
   function queueSave(qid, delay) {
     clearTimeout(S.pending[qid]);
-    setStatus('Chưa lưu…');
+    const ed = S.editors[qid];
+    if (ed && S.data && S.data.questions) draft.put(qid, ed.get());   // giữ trên máy ngay từng thao tác
+    if (!S.netErr) setStatus('Chưa lưu…');
     S.pending[qid] = setTimeout(() => flush(qid), delay == null ? (CFG.AUTOSAVE_MS || 1500) : delay);
   }
 
@@ -424,13 +458,20 @@
       S.saving--;
       if (r.ok) {
         S.answers[qid] = Object.assign(S.answers[qid] || {}, { answer: value });
+        draft.drop(qid, value);
+        S.netErr = false;
         if (!S.saving && !Object.keys(S.pending).length) setStatus('Đã lưu ' + new Date().toLocaleTimeString('vi-VN'), 'ok');
       } else if (r.error === 'ALREADY_SUBMITTED') {
+        draft.clear();
         show('done');
-      } else {
-        setStatus('Lỗi lưu – sẽ thử lại', 'err');
+      } else if (r.error === 'NETWORK' || r.error === 'SERVER_ERROR') {
+        if (!S.netErr) toast('Mất kết nối. Bài làm vẫn được giữ trên máy và sẽ tự lưu khi có mạng.', 'err');
+        S.netErr = true;
+        setStatus('Mất kết nối – đã giữ trên máy, đang thử lưu lại…', 'err');
+        queueSave(qid, 5000);
+      } else if (r.error !== 'SESSION_EXPIRED') {
+        setStatus('Lỗi lưu', 'err');
         toast(errText(r.error), 'err');
-        if (r.error === 'NETWORK' || r.error === 'SERVER_ERROR') queueSave(qid, 5000);
       }
     });
     return S.saveChain;
@@ -456,6 +497,7 @@
       if (left <= 0) { el.textContent = '00:00'; clearInterval(S.timerId); return doSubmit(true); }
       const m = Math.floor(left / 60000), s = Math.floor((left % 60000) / 1000);
       el.textContent = (m >= 60 ? Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0') : String(m).padStart(2, '0')) + ':' + String(s).padStart(2, '0');
+      if (S.away) $('#away-timer').textContent = el.textContent;
       const warnMs = (CFG.WARN_BEFORE_END_MIN || 5) * 60000;
       el.classList.toggle('warn', left <= warnMs);
       if (left <= warnMs && !S.warned) { S.warned = true; toast('Còn ' + (CFG.WARN_BEFORE_END_MIN || 5) + ' phút. Hãy kiểm tra lại bài.', 'warn'); }
@@ -484,6 +526,7 @@
     $('#submit-btn').disabled = false;
     if (r.ok || r.error === 'ALREADY_SUBMITTED') {
       clearInterval(S.timerId);
+      draft.clear();
       $('#done-title').textContent = 'Đã nộp: ' + S.data.test.test_name;
       $('#done-msg').textContent = 'Bài làm đã được ghi nhận. Bạn có thể quay lại danh sách để làm bài test tiếp theo (nếu có).';
       if (auto) $('#done-msg').textContent = 'Đã hết thời gian, hệ thống đã tự nộp bài này.';
@@ -493,26 +536,45 @@
     if (auto) setTimeout(() => doSubmit(true), 5000);
   }
 
-  /* ---------------- ghi nhận hành vi ---------------- */
+  /* ---------------- ghi nhận hành vi + lớp che khi rời màn hình ---------------- */
   function inExam() { return !$('#view-exam').classList.contains('hidden'); }
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden' && inExam()) {
-      flushAll();
-      api('event', { type: 'tab_hidden' });
-    }
-  });
+  S.away = false; S.picking = false;
+  function leave(reason) {
+    if (!inExam() || S.away || S.picking) return;
+    S.away = true;
+    $('#away').classList.remove('hidden'); $('.exam').classList.add('blurred');
+    $('#away-timer').textContent = $('#timer').textContent;
+    flushAll();
+    api('event', { type: 'tab_hidden', detail: reason });
+  }
+  function back() {
+    if (S.picking) S.picking = false;
+    if (!S.away) return;
+    S.away = false;
+    $('#away').classList.add('hidden'); $('.exam').classList.remove('blurred');
+  }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') leave('tab'); else back(); });
+  window.addEventListener('blur', () => setTimeout(() => { if (!document.hasFocus()) leave('window'); }, 150));
+  window.addEventListener('focus', back);
+  // Hộp chọn file của hệ điều hành cũng làm mất focus → không tính là rời màn hình
+  document.addEventListener('click', e => { if (e.target.closest('.file-btn')) S.picking = true; }, true);
   function logPaste(q, e) {
     const text = (e.clipboardData && e.clipboardData.getData('text')) || '';
     if (text.length > 200) api('event', { type: 'paste', detail: q.question_id + ' ' + text.length + ' ký tự' });
   }
+  window.addEventListener('online', () => { if (inExam()) Object.keys(S.pending).forEach(k => queueSave(k, 0)); });
+  window.addEventListener('pagehide', () => { if (inExam()) { S.unloading = true; flushAll(); } });
   window.addEventListener('beforeunload', e => {
     if (inExam() && (Object.keys(S.pending).length || S.saving)) { flushAll(); e.preventDefault(); e.returnValue = ''; }
   });
 
+  // Đánh thức Apps Script ngay khi mở trang (giảm độ trễ khởi động ở thao tác đầu tiên)
+  try { if (CFG.API_URL && !/PASTE_DEPLOYMENT_ID/.test(CFG.API_URL)) fetch(CFG.API_URL, { method: 'GET', mode: 'no-cors', cache: 'no-store' }).catch(() => {}); } catch (e) {}
   /* ---------------- boot ---------------- */
   if (!CFG.API_URL || /PASTE_DEPLOYMENT_ID/.test(CFG.API_URL)) {
     $('#login-error').textContent = 'Chưa cấu hình API_URL trong config.js.';
   }
+  if (store.get('rt_admin_token') && !store.get('rt_token')) { location.replace('admin.html'); return; }   // đang đăng nhập quản trị
   S.token = store.get('rt_token');
   if (S.token) loadList(); else show('login');
 })();
