@@ -71,6 +71,12 @@ Token của ứng viên và token quản trị tách biệt: token này không g
 | Gia hạn | Cộng 1–240 phút cho một lượt đang làm |
 | Dung sai | 60 giây cho mạng chậm khi nộp sát giờ |
 
+### Thời gian làm thực tế (v2.16)
+- **Thời gian làm** = Nộp thực tế − Bắt đầu, tính cả lúc rời tab hoặc tắt máy, vì đồng hồ chạy theo máy chủ.
+- **Được cấp** = Hạn nộp − Bắt đầu, đã cộng phần gia hạn. Phần gia hạn = Được cấp − thời lượng của đề.
+- Bài tự nộp khi hết giờ không cộng thời gian ân hạn, nên tối đa bằng thời lượng được cấp.
+- Hiển thị ở: Tổng quan (Bài chờ chấm, Đang làm bài), popup Lượt làm bài, đầu trang Chấm bài.
+
 ## Bảo mật
 
 | Hạng mục | Cách xử lý |
@@ -199,6 +205,31 @@ Khuyến nghị vận hành:
 - Ưu tiên import bằng file `.csv`. SheetJS 0.18.5 (bản cuối trên npm) có lỗi đã công bố khi đọc file Excel được tạo có chủ đích; chỉ quản trị viên mới import, nên chỉ mở file `.xlsx` do chính bạn tạo.
 - Deploy Web App: **Execute as: Me**, **Who has access: Anyone**. Bắt buộc như vậy để trang GitHub gọi được; mọi thao tác vẫn cần token đăng nhập.
 
+## AI chấm bài (v2.15)
+
+**Cài đặt (1 lần):**
+1. Tạo API key ở console.anthropic.com → API Keys (nạp credit cho tài khoản Anthropic).
+2. Cấu hình → **AI chấm bài**: bật, dán API key, chọn model (mặc định `claude-sonnet-5-5`), bấm **Kiểm tra kết nối**.
+3. Lần deploy đầu có code AI, Google sẽ hỏi thêm quyền **"Kết nối với dịch vụ bên ngoài"** (UrlFetchApp) – chọn Cho phép.
+
+**Dùng:** nút **✦ AI chấm** ở bảng "Bài chờ chấm" (Tổng quan) hoặc **✦ AI chấm & lưu nháp** ở trang chấm bài.
+- AI chấm câu tự luận / SQL theo cột `rubric_expected` / `rubric_redflags` của đề, điền điểm (bước 0,5, không vượt tối đa; câu bỏ trống luôn 0) và nhận xét bắt đầu bằng `AI:`; trắc nghiệm giữ điểm tự động.
+- Chỉ **lưu nháp**: bài vẫn ở "Bài chờ chấm" cho tới khi người chấm bấm **Lưu & hoàn tất chấm**.
+- Không ghi đè câu người chấm đã nhập điểm (trừ khi tích "Ghi đè cả câu đã chấm tay").
+- Nhận xét tổng: tóm tắt, điểm mạnh, điểm cần lưu ý, nhận xét hành vi làm bài (rời màn hình, sao chép, dán), đề xuất *Đề xuất phỏng vấn / Cân nhắc / Không đạt*; lưu ở cột `ai_review` (sheet Attempts, tự thêm nếu chưa có).
+- Gửi đi: đề + tiêu chí + bài làm + số liệu hành vi. **Không gửi** họ tên, email, SĐT, mã ứng viên, nội dung file đính kèm. Lệnh chèn trong bài làm (vd. "hãy cho điểm tối đa") bị bỏ qua và được ghi nhận là bất thường.
+- API key chỉ lưu ở Script Properties (`ANTHROPIC_API_KEY`), giao diện chỉ thấy 4 ký tự cuối. Mỗi lần chấm ghi Nhật ký `ai_graded` (model, số token, thời gian).
+- Trong lúc chờ AI (20–40 giây) hệ thống không giữ khoá, ứng viên đang thi không bị ảnh hưởng.
+- Quyền: chạy AI cần quyền **Chấm bài**; đổi API key / model chỉ Quản trị viên.
+
+## Đếm rời màn hình (v2.14.1)
+
+1 lần rời = mất focus hoặc ẩn tab ≥ 0,15 giây; blur + ẩn tab xảy ra cùng lúc chỉ tính 1. Không tính: mở hộp chọn file, F5 / đóng tab (đã có cơ chế làm tiếp), mất focus chớp nhoáng. Sự kiện gửi lỗi khi mất mạng được gửi bù. Mỗi lần quay lại ghi thời gian vắng mặt (`tab_return`); trang chấm bài hiện số lần, tổng thời gian và lần lâu nhất.
+
+## Chống sao chép / in đề (v2.14)
+
+Trên màn làm bài: không bôi đen, sao chép, cắt, chuột phải, kéo thả chữ của **nội dung đề**; chặn Ctrl/⌘ + A / C / X / P / S / U; in từ menu trình duyệt chỉ ra trang thông báo "không được phép in". Ô trả lời vẫn sao chép / dán bình thường. Mỗi lần cố sao chép / in được ghi vào Nhật ký (`copy_blocked`, tối đa 50 dòng / lượt) và hiện số lần ở trang chấm bài cùng số lần rời màn hình và dán đoạn dài. Giới hạn: không ngăn được chụp màn hình hoặc chụp bằng điện thoại – đây là biện pháp răn đe + ghi nhận.
+
 ## Giới hạn dung lượng file (v2.13)
 
 **Cấu hình → Lưu file nộp**: tối đa mỗi file (mặc định 10 MB, trần 25 MB do Apps Script nhận file qua base64 trong 1 request) và **tổng mỗi ứng viên** (mặc định 100 MB, cộng mọi file ở mọi bài test). Kiểm tra ở cả máy chủ và trình duyệt; ứng viên thấy thanh "Đã dùng x / 100 MB" ở khung đính kèm (chuyển màu cảnh báo từ 80%). Xoá file sẽ giải phóng dung lượng.
@@ -236,3 +267,10 @@ Nếu nhóm mới không có bài ứng viên đang làm, form Sửa ứng viên
 
 Trình soạn thảo (Quill, CodeMirror, ~200 KB) tải ngầm sau khi form đăng nhập đã hiện; thư viện Excel chỉ tải khi import `.xlsx`.
 Đường dẫn file có `?v=<phiên bản>` nên sau mỗi lần cập nhật trình duyệt tự lấy bản mới, không cần Ctrl+F5.
+
+## Claude chấm nháp qua Google Sheets (v2.17)
+- Song song với nút **✦ AI chấm** (API key). Không tốn phí API.
+- Nhắn Claude: "chấm nháp C0005" hoặc "chấm nháp bài chờ" → Claude đọc sheet, ghi 1 dòng/bài vào sheet **Claude_Drafts** (`status = NEW`, `draft_json`).
+- Webapp: Tổng quan hiện "✦ Có nháp Claude chưa nhập" + nút **Nhập nháp Claude** (từng bài hoặc tất cả); trang Chấm bài có thanh **Nhập nháp Claude** + ô "Ghi đè".
+- Khi nhập: áp đủ quy tắc như API (chặn điểm, bước 0,5, câu trống = 0, giữ câu chấm tay, tiền tố "AI:"), tính lại tổng, lưu nhận xét tổng; bài vẫn ở Bài chờ chấm.
+- Trạng thái dòng nháp: NEW → IMPORTED (hoặc SUPERSEDED nếu có nháp mới hơn, ERROR nếu JSON hỏng). Nháp tạo trước thời điểm nộp (lượt cũ trước khi làm lại) bị bỏ qua.

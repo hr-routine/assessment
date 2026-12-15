@@ -13,6 +13,9 @@
   const ERR = {
     INVALID_CREDENTIALS: 'Sai tên đăng nhập hoặc mật khẩu.',
     ACCOUNT_LOCKED: 'Tài khoản đã bị khoá. Liên hệ quản trị viên hoặc chủ Google Sheet.',
+    AI_ERROR: 'AI chấm bài lỗi',
+    AI_NO_KEY: 'Chưa có API key Anthropic',
+    AI_DISABLED: 'AI chấm bài đang tắt',
     TEMP_LOCKED: 'Nhập sai mật khẩu quá nhiều lần. Thử lại sau 15 phút hoặc nhờ quản trị viên cấp lại mật khẩu.',
     ACCOUNT_DISABLED: 'Tài khoản đã bị vô hiệu hoá.',
     SESSION_EXPIRED: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.',
@@ -64,7 +67,46 @@
   const fmt = iso => iso ? new Date(iso).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' }) : '—';
   const toLocalInput = iso => { if (!iso) return ''; const d = new Date(iso); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
   const fromLocalInput = v => v ? new Date(v).toISOString() : '';
-  const FE_VERSION = '2.13.0';
+  const FE_VERSION = '2.17.0';
+  /** Số phút → "1 giờ 05 phút" / "42 phút". */
+  const mins = m => { m = Math.max(0, Math.round(m)); return m < 60 ? m + ' phút' : Math.floor(m / 60) + ' giờ' + (m % 60 ? ' ' + String(m % 60).padStart(2, '0') + ' phút' : ''); };
+  const REASON = { submit: 'tự bấm nộp', auto_timeout: 'hết giờ, hệ thống tự nộp', group_changed: 'đóng khi đổi nhóm', archived: 'đóng khi lưu trữ' };
+  /** Thời gian làm thực tế (bắt đầu → nộp, tính cả lúc rời tab/tắt máy), so với thời lượng được cấp (hạn nộp − bắt đầu, đã gồm gia hạn). */
+  function timeUse(a) {
+    if (!a || !a.started_at) return null;
+    const st = new Date(a.started_at).getTime(), dl = a.deadline_at ? new Date(a.deadline_at).getTime() : null;
+    const end = a.submitted_at ? new Date(a.submitted_at).getTime() : Date.now();
+    const given = dl ? (dl - st) / 60000 : null;
+    // Tự nộp khi hết giờ có thể trễ vài giây (thời gian ân hạn) → không tính phần đó là thời gian làm.
+    const used = Math.min((end - st) / 60000, a.submit_reason === 'auto_timeout' && given != null ? given : Infinity);
+    const ext = given != null && a.duration_min ? Math.round(given - a.duration_min) : 0;
+    const o = { used: used, given: given, ext: ext > 0 ? ext : 0, left: dl ? (dl - Date.now()) / 60000 : null };
+    o.pct = given ? Math.min(999, Math.round(used / given * 100)) : null;
+    o.early = a.submitted_at && dl ? (dl - end) / 60000 : null;
+    o.text = 'Làm ' + mins(used) + (given ? ' / ' + mins(given) + ' (' + o.pct + '%)' : '');
+    return o;
+  }
+  /** Dòng phụ dưới ô "Nộp lúc": thời lượng + sớm/hết giờ. */
+  function timeSub(a) {
+    const u = timeUse(a); if (!u) return '';
+    const tag = a.submit_reason === 'auto_timeout' ? ' · <span class="t-warn">hết giờ</span>'
+      : (u.early != null && u.early >= 1 ? ' · sớm ' + mins(u.early) : '');
+    return '<div class="sub">' + u.text + tag + (u.ext ? ' · gia hạn +' + mins(u.ext) : '') + '</div>';
+  }
+  /** Khối thông tin thời gian đầy đủ (popup lượt làm bài, trang chấm). */
+  function timeBlock(a) {
+    const u = timeUse(a);
+    let h = 'Bắt đầu: ' + fmt(a.started_at) + '<br>Hạn nộp: ' + fmt(a.deadline_at) + (u && u.ext ? ' <span class="sub">(đã gia hạn +' + mins(u.ext) + ')</span>' : '');
+    if (a.submitted_at) {
+      h += '<br>Nộp thực tế: <b>' + fmt(a.submitted_at) + '</b>' + (REASON[a.submit_reason] ? ' <span class="sub">(' + REASON[a.submit_reason] + ')</span>' : '');
+      if (u) h += '<br>Thời gian làm: <b>' + mins(u.used) + '</b>' + (u.given ? ' / ' + mins(u.given) + ' được cấp (' + u.pct + '%)' : '') +
+        (a.submit_reason !== 'auto_timeout' && u.early >= 1 ? ' · nộp sớm ' + mins(u.early) : '');
+    } else if (u && u.left != null) {
+      h += '<br>Đã làm: <b>' + mins(u.used) + '</b> · ' + (u.left > 0 ? 'còn lại <b>' + mins(u.left) + '</b>' : '<span class="t-warn">đã quá hạn</span>');
+    }
+    return h;
+  }
+  const dur = s => s < 60 ? s + ' giây' : Math.floor(s / 60) + ' phút' + (s % 60 ? ' ' + (s % 60) + ' giây' : '');
   /** Bài tự luận của ứng viên là HTML → chỉ giữ thẻ định dạng của trình soạn thảo; bỏ ảnh, style, form, script, link không phải http(s). */
   const CLEAN_CFG = { ALLOWED_TAGS: ['p', 'br', 'strong', 'b', 'em', 'i', 'u', 's', 'strike', 'h1', 'h2', 'h3', 'ol', 'ul', 'li', 'blockquote', 'pre', 'code', 'a', 'span', 'sub', 'sup'],
     ALLOWED_ATTR: ['href', 'class', 'data-list', 'data-language'], ALLOWED_URI_REGEXP: /^(https?:|mailto:)/i };
@@ -246,20 +288,93 @@
   /* ------------------------------ dashboard ------------------------------ */
   async function viewDashboard() {
     const r = await call('adminDashboard'); if (!r.ok) return;
+    A.aiReady = !!(r.ai && r.ai.ready);
     const s = r.stats;
     const stat = (k, v, hl, tip) => '<div class="stat' + (hl ? ' hl' : '') + '" title="' + esc(tip || k) + '"><div class="k">' + k + '</div><div class="v">' + v + '</div></div>';
     $('#panel').innerHTML = '<div class="panel-head"><h1>Tổng quan</h1></div>' +
       '<div class="stats">' + stat('Cần chấm', s.to_grade, s.to_grade > 0) + stat('Đang làm bài', s.in_progress) + stat('Đã nộp', s.submitted) +
       stat('Ứng viên', s.active_candidates + '<small> / ' + s.candidates + '</small>', false, 'Ứng viên đang hoạt động / tổng số') + stat('Bị khoá', s.locked_candidates, s.locked_candidates > 0, 'Tài khoản ứng viên bị khoá') +
       stat('Bài test', s.tests, false, 'Bài test đang mở') + stat('Nhóm', s.groups, false, 'Nhóm bài test') + '</div>' +
-      '<h2>Bài chờ chấm</h2>' + table(['Ứng viên', 'Bài test', 'Nộp lúc', 'Điểm tự động', ''], r.to_grade.map(x => [
-        esc(x.full_name) + '<div class="sub">' + esc(x.candidate_id) + '</div>', esc(x.test_name), fmt(x.submitted_at),
-        (x.auto_score == null ? 0 : x.auto_score) + ' / ' + (x.max_score == null ? '—' : x.max_score),
-        (can('candidates_view', 'grade') ? '<a class="btn xs primary" href="#grade/' + encodeURIComponent(x.candidate_id) + '/' + encodeURIComponent(x.test_id) + '">' + (can('grade') ? 'Chấm bài' : 'Xem bài') + '</a>' : '')])) +
+      (n => '<div class="h2-row"><h2>Bài chờ chấm</h2>' + (n && can('grade') ? '<button class="btn sm primary" id="imp-all">✦ Nhập nháp Claude (' + n + ' bài)</button>' : '') + '</div>')(r.to_grade.filter(x => x.claude_draft).length) + table(['Ứng viên', 'Bài test', 'Nộp lúc · thời gian làm', 'Điểm', 'Rời tab', 'AI nhận xét', ''], r.to_grade.map(x => [
+        esc(x.full_name) + '<div class="sub">' + esc(x.candidate_id) + '</div>', esc(x.test_name), fmt(x.submitted_at) + timeSub(x),
+        (x.ai ? '<b>' + x.total_score + '</b> / ' + x.max_score + '<div class="sub">tự động ' + (x.auto_score || 0) + ' + AI nháp</div>'
+              : (x.auto_score == null ? 0 : x.auto_score) + ' / ' + (x.max_score == null ? '—' : x.max_score) + '<div class="sub">tự động</div>'),
+        behaviorCell(x),
+        aiCell(x),
+        '<div class="actions">' + (can('grade') && x.claude_draft ? '<button class="btn xs" data-imp="' + esc(x.candidate_id) + '|' + esc(x.test_id) + '">Nhập nháp Claude</button>' : '') + (can('grade') && A.aiReady ? '<button class="btn xs" data-ai="' + esc(x.candidate_id) + '|' + esc(x.test_id) + '">' + (x.ai ? 'AI chấm lại' : '✦ AI chấm') + '</button>' : '') +
+        (can('candidates_view', 'grade') ? '<a class="btn xs primary" href="#grade/' + encodeURIComponent(x.candidate_id) + '/' + encodeURIComponent(x.test_id) + '">' + (can('grade') ? 'Chấm bài' : 'Xem bài') + '</a>' : '') + '</div>'])) +
       '<h2>Đang làm bài</h2>' + table(['Ứng viên', 'Bài test', 'Bắt đầu', 'Hạn nộp', 'Rời tab', ''], r.in_progress.map(x => [
-        esc(x.full_name), esc(x.test_name), fmt(x.started_at), fmt(x.deadline_at), String(x.tab_switch_count || 0),
+        esc(x.full_name), esc(x.test_name), fmt(x.started_at), fmt(x.deadline_at) + (u => u ? '<div class="sub">đã làm ' + mins(u.used) + ' · ' + (u.left > 0 ? 'còn ' + mins(u.left) : '<span class="t-warn">quá hạn</span>') + (u.ext ? ' · gia hạn +' + mins(u.ext) : '') + '</div>' : '')(timeUse(x)), String(x.tab_switch_count || 0),
         can('attempts_manage') ? '<button class="btn xs" data-extend="' + esc(x.candidate_id) + '|' + esc(x.test_id) + '">Gia hạn</button>' : '']));
     $$('[data-extend]').forEach(b => b.onclick = () => extendAttempt(...b.dataset.extend.split('|')).then(ok => ok && viewDashboard()));
+    $$('[data-imp]').forEach(b => b.onclick = async () => {
+      const [cid, tid] = b.dataset.imp.split('|');
+      if (await importDrafts({ candidate_id: cid, test_id: tid }, b)) viewDashboard();
+    });
+    if ($('#imp-all')) $('#imp-all').onclick = async () => {
+      if (!(await confirmBox('Nhập nháp Claude', '<p>Điền điểm nháp và nhận xét Claude vào các bài có nháp. Câu bạn đã chấm tay được <b>giữ nguyên</b>. Bài vẫn nằm ở "Bài chờ chấm" để bạn duyệt.</p>', 'Nhập nháp'))) return;
+      if (await importDrafts({}, $('#imp-all'))) viewDashboard();
+    };
+    $$('[data-ai]').forEach(b => b.onclick = async () => {
+      const [cid, tid] = b.dataset.ai.split('|');
+      if (await aiGrade(cid, tid, b)) viewDashboard();
+    });
+  }
+
+  /* ------------------------------ AI chấm bài ------------------------------ */
+  const REC_CLS = { 'Đề xuất phỏng vấn': 'active', 'Cân nhắc': 'warn', 'Không đạt': 'disabled' };
+  function behaviorCell(x) {
+    const n = x.tab_switch_count || 0, flags = [];
+    if (x.copy_blocked) flags.push('sao chép ' + x.copy_blocked);
+    if (x.paste) flags.push('dán ' + x.paste);
+    return '<b' + (n >= 5 ? ' style="color:var(--err)"' : n >= 2 ? ' style="color:var(--warn)"' : '') + '>' + n + '</b> lần' +
+      (x.away_secs ? '<div class="sub">' + dur(x.away_secs) + '</div>' : '') + (flags.length ? '<div class="sub" style="color:var(--err)">' + flags.join(' · ') + '</div>' : '');
+  }
+  function aiCell(x) {
+    const cd = x.claude_draft ? '<div class="cd-flag" title="Claude đã chấm nháp trong chat, chưa nhập vào bài">✦ Có nháp Claude chưa nhập</div>' : '';
+    if (!x.ai) return cd || ('<span class="sub">' + (A.aiReady ? 'Chưa chấm AI' : 'AI chưa cấu hình') + '</span>');
+    return aiCellInner(x) + cd;
+  }
+  function aiCellInner(x) {
+    if (!x.ai) return '<span class="sub">' + (A.aiReady ? 'Chưa chấm AI' : 'AI chưa cấu hình') + '</span>';
+    const s = String(x.ai.summary || '');
+    return '<span class="pill ' + (REC_CLS[x.ai.recommendation] || '') + '">' + esc(x.ai.recommendation) + '</span>' +
+      '<div class="ai-sum" title="' + esc(s) + '">' + esc(s.length > 110 ? s.slice(0, 108) + '…' : s) + '</div>';
+  }
+  /** Gọi AI chấm 1 bài → lưu nháp. Trả true nếu thành công. */
+  async function aiGrade(cid, tid, btn, overwrite) {
+    const old = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = 'AI đang chấm…'; }
+    const slow = setTimeout(() => toast('AI đang đọc bài, thường mất 20–40 giây…'), 1500);
+    const r = await api('adminAiGrade', { candidate_id: cid, test_id: tid, overwrite: !!overwrite });
+    clearTimeout(slow);
+    if (btn) { btn.disabled = false; btn.textContent = old; }
+    if (!r.ok) { toast(errText(r) + (r.detail && r.error !== 'BAD_INPUT' ? ': ' + r.detail : ''), 'err'); return false; }
+    toast('AI đã chấm nháp ' + r.review.filled + ' câu' + (r.review.kept ? ', giữ nguyên ' + r.review.kept + ' câu đã chấm tay' : '') + ' · tổng ' + r.total_score + '/' + r.max_score + ' · ' + r.review.recommendation, 'ok');
+    return true;
+  }
+  /** Nhập nháp Claude (sheet Claude_Drafts) vào 1 bài hoặc tất cả. */
+  async function importDrafts(payload, btn) {
+    const old = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = 'Đang nhập…'; }
+    const r = await api('adminImportDrafts', payload);
+    if (btn) { btn.disabled = false; btn.textContent = old; }
+    if (!r.ok) { toast(errText(r) + (r.detail ? ': ' + r.detail : ''), 'err'); return false; }
+    const n = r.imported.length, e = r.errors.length;
+    if (!n) { toast(e ? r.errors[0].error : 'Không có nháp mới', 'err'); return false; }
+    const kept = r.imported.reduce((s, x) => s + x.kept, 0);
+    toast('Đã nhập nháp Claude cho ' + n + ' bài' + (n === 1 ? ' · tổng ' + r.imported[0].total_score + '/' + r.imported[0].max_score + ' · ' + r.imported[0].recommendation : '') +
+      (kept ? ' · giữ nguyên ' + kept + ' câu đã chấm tay' : '') + (e ? ' · ' + e + ' bài lỗi' : ''), e ? 'err' : 'ok');
+    return true;
+  }
+  function aiPanel(v) {
+    if (!v) return '';
+    const li = a => a && a.length ? '<ul>' + a.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' : '<p class="sub">—</p>';
+    return '<div class="ai-panel"><div class="ai-top"><b>✦ Nhận xét của AI</b> <span class="pill ' + (REC_CLS[v.recommendation] || '') + '">' + esc(v.recommendation) + '</span>' +
+      '<span class="sub">Gợi ý tổng ' + v.suggested_total + ' / ' + v.max_score + ' · ' + (v.source === 'sheet' ? 'Claude (chat) · ' : '') + esc(v.model) + ' · ' + fmt(v.at) + ' · ' + esc(v.by) + '</span></div>' +
+      '<p>' + esc(v.summary) + '</p><div class="ai-cols"><div><b>Điểm mạnh</b>' + li(v.strengths) + '</div><div><b>Điểm cần lưu ý</b>' + li(v.weaknesses) + '</div></div>' +
+      (v.integrity_note ? '<p class="ai-int"><b>Hành vi làm bài:</b> ' + esc(v.integrity_note) + '</p>' : '') +
+      '<p class="sub">Điểm AI là <b>bản nháp</b> (nhận xét bắt đầu bằng "AI:"). Hãy xem lại từng câu trước khi bấm "Lưu &amp; hoàn tất chấm".</p></div>';
   }
 
   function table(headers, rows, rowClass) {
@@ -435,7 +550,7 @@
   async function attemptMenu(cid, tid) {
     const c = A.candidates.find(x => x.candidate_id === cid); const a = c.attempts.find(x => x.test_id === tid);
     const info = '<p><b>' + esc(c.full_name) + '</b> · ' + esc(a.test_name) + ' · ' + pill(a.status) + '</p>' +
-      (a.status !== 'NEW' ? '<p class="small">Bắt đầu: ' + fmt(a.started_at) + '<br>Hạn nộp: ' + fmt(a.deadline_at) + '<br>Nộp: ' + fmt(a.submitted_at) +
+      (a.status !== 'NEW' ? '<p class="small">' + timeBlock(a) +
         '<br>Rời tab: ' + (a.tab_switch_count || 0) + ' lần' + (a.status === 'SUBMITTED' ? '<br>Điểm: ' + (a.total_score || 0) + '/' + a.max_score + (a.graded ? ' (đã chấm)' : ' (chưa chấm xong)') : '') + '</p>' : '<p class="muted">Ứng viên chưa bắt đầu bài này.</p>');
     const btns = [{ label: 'Đóng', value: null }];
     if (can('attempts_manage') && a.status !== 'NEW') btns.push({ label: 'Cho làm lại từ đầu', kind: 'ghost danger', value: 'reset' });
@@ -718,9 +833,19 @@
     $('#panel').innerHTML = '<div class="panel-head"><h1>Chấm bài</h1><a class="btn ghost sm" href="#candidates">← Ứng viên</a></div>' +
       '<div class="g-head"><div><b style="font-size:17px">' + esc(r.candidate.full_name) + '</b> <span class="sub">' + esc(r.candidate.candidate_id) + ' · ' + esc(r.candidate.username) + '</span>' +
       '<div>' + esc(a.test_name) + ' · ' + pill(a.status) + (a.submit_reason === 'auto_timeout' ? ' <span class="pill warn">tự nộp khi hết giờ</span>' : '') + '</div></div>' +
-      '<div class="small">Bắt đầu ' + fmt(a.started_at) + '<br>Nộp ' + fmt(a.submitted_at) + '<br>Rời tab <b>' + (a.tab_switch_count || 0) + '</b> lần' +
+      '<div class="small">' + timeBlock(a) + '<br>Rời màn hình <b>' + (a.tab_switch_count || 0) + '</b> lần' +
+      (a.events && a.events.away_secs ? ' (tổng ' + dur(a.events.away_secs) + ', lâu nhất ' + dur(a.events.longest_away) + ')' : '') +
+      (a.events ? ' · Cố sao chép đề <b' + (a.events.copy_blocked ? ' style="color:var(--err)"' : '') + '>' + a.events.copy_blocked + '</b> lần · Dán đoạn dài <b>' + a.events.paste + '</b> lần' : '') +
       (a.graded_by ? '<br>Chấm bởi ' + esc(a.graded_by) + ' lúc ' + fmt(a.graded_at) : '') + '</div></div>' +
       (canGrade ? '' : '<div class="notice">Ứng viên chưa nộp bài. Bạn đang xem bản lưu tự động; chỉ chấm được sau khi nộp.</div>') +
+      (canGrade && a.claude_draft ? '<div class="ai-bar cd"><button class="btn primary" id="g-imp">✦ Nhập nháp Claude</button>' +
+        '<label class="check" style="margin:0"><input type="checkbox" id="g-imp-over"> <span class="small">Ghi đè cả câu đã chấm tay</span></label>' +
+        '<span class="sub">Claude đã chấm nháp bài này trong chat. Nhập vào để xem điểm và nhận xét từng câu.</span></div>' : '') +
+      (canGrade && r.ai && r.ai.ready ? '<div class="ai-bar"><button class="btn" id="g-ai">✦ ' + (a.ai_review ? 'AI chấm lại' : 'AI chấm') + ' &amp; lưu nháp</button>' +
+        '<label class="check" style="margin:0"><input type="checkbox" id="g-ai-over"> <span class="small">Ghi đè cả câu đã chấm tay</span></label>' +
+        '<span class="sub">AI chấm các câu tự luận / SQL theo tiêu chí của đề, chỉ gửi đề + bài làm (không gửi họ tên, email, SĐT).</span></div>'
+        : (canGrade && can('grade') && r.ai && !r.ai.ready && isAdmin() ? '<p class="sub">✦ Muốn AI chấm nháp? Nhập API key ở <a href="#settings">Cấu hình → AI chấm bài</a>.</p>' : '')) +
+      '<div id="g-ai-panel">' + aiPanel(a.ai_review) + '</div>' +
       '<div id="g-break"></div>' +
       '<div id="g-items"></div>' +
       '<div class="g-foot"><div class="g-total" id="g-total"></div>' + (canGrade ? '<div class="actions"><button class="btn ghost" id="g-draft">Lưu nháp</button><button class="btn primary" id="g-done">Lưu & hoàn tất chấm</button></div>' : '') + '</div>';
@@ -751,6 +876,20 @@
         (isMcq ? '<div class="sub">Để trống = dùng điểm tự động</div>' : '') +
         '<textarea class="inp" data-note="' + i + '" placeholder="Nhận xét / bằng chứng"' + (canGrade ? '' : ' disabled') + '>' + esc(it.grader_note) + '</textarea></div></div></div>';
     }).join('');
+
+    if ($('#g-ai')) $('#g-ai').onclick = async () => {
+      const dirty = r.items.some((it, i) => String(it.manual_score == null ? '' : it.manual_score) !== $('[data-score="' + i + '"]').value ||
+        String(it.grader_note || '') !== $('[data-note="' + i + '"]').value);
+      if (dirty && !(await confirmBox('Có thay đổi chưa lưu', '<p>Bạn đang sửa điểm / nhận xét mà chưa lưu. AI chấm xong sẽ tải lại trang và <b>bỏ các thay đổi này</b>.</p><p class="sub">Bấm Huỷ rồi "Lưu nháp" trước nếu muốn giữ.</p>', 'Vẫn chạy AI'))) return;
+      if (await aiGrade(cid, tid, $('#g-ai'), $('#g-ai-over').checked)) viewGrade(cid, tid);
+    };
+    if ($('#g-imp')) $('#g-imp').onclick = async () => {
+      const dirty = r.items.some((it, i) => String(it.manual_score == null ? '' : it.manual_score) !== $('[data-score="' + i + '"]').value ||
+        String(it.grader_note || '') !== $('[data-note="' + i + '"]').value);
+      if (dirty && !(await confirmBox('Có thay đổi chưa lưu', '<p>Nhập nháp sẽ tải lại trang và <b>bỏ các thay đổi chưa lưu</b>.</p>', 'Vẫn nhập'))) return;
+      if (await importDrafts({ candidate_id: cid, test_id: tid, overwrite: $('#g-imp-over').checked }, $('#g-imp'))) viewGrade(cid, tid);
+    };
+    r.items.forEach((it, i) => { if (/^AI:/.test(it.grader_note || '')) { const n = $('[data-note="' + i + '"]'); if (n) n.classList.add('ai-note'); } });
 
     const total = () => r.items.reduce((s, it, i) => { const v = $('[data-score="' + i + '"]').value;
       return s + (v === '' ? (it.auto_score || 0) : Number(v) || 0); }, 0);
@@ -884,6 +1023,17 @@
       '<label>Tổng mỗi ứng viên<div class="with-unit"><input id="s-total-mb" type="number" min="1" max="2000" step="1" value="' + r.upload_limits.total_mb + '"><span class="unit">MB</span></div><span class="help">Cộng mọi file ở mọi bài test</span></label></div>' +
       '<div class="actions" style="margin-top:12px"><button class="btn primary" id="s-limit-save">Lưu giới hạn dung lượng</button></div>' +
       (r.test_folder_count ? '<p class="sub" style="margin-top:10px">' + r.test_folder_count + ' bài test đang dùng thư mục riêng.</p>' : '') + '</section>' +
+      // --- AI chấm bài
+      '<section class="cfg"><h2>AI chấm bài</h2><p class="muted small">Dùng Claude (Anthropic) để chấm nháp câu tự luận / SQL theo tiêu chí của đề và viết nhận xét. Người chấm luôn xem lại trước khi hoàn tất.</p>' +
+      '<label class="check"><input type="checkbox" id="s-ai-on"' + (r.ai.enabled ? ' checked' : '') + '> <span>Bật AI chấm bài</span></label>' +
+      '<div class="form-grid" style="max-width:640px">' +
+      '<label>API key Anthropic<input id="s-ai-key" type="password" autocomplete="off" placeholder="' + (r.ai.key_hint ? 'Đã lưu ' + esc(r.ai.key_hint) + ' – để trống nếu không đổi' : 'sk-ant-…') + '">' +
+      '<span class="help">Lấy ở console.anthropic.com → API Keys. Chỉ lưu trên máy chủ Apps Script, không hiện lại.</span></label>' +
+      '<label>Model<select id="s-ai-model">' + r.ai.models.map(m => '<option value="' + m + '"' + (m === r.ai.model ? ' selected' : '') + '>' + m +
+        (m.indexOf('sonnet') > 0 ? ' (khuyến nghị)' : m.indexOf('opus') > 0 ? ' (kỹ nhất, chậm hơn)' : ' (nhanh, rẻ)') + '</option>').join('') + '</select></label>' +
+      '<label class="full">Hướng dẫn chấm thêm (tuỳ chọn)<textarea id="s-ai-ins" rows="3" maxlength="3000" placeholder="vd. Ưu tiên tư duy dữ liệu bán lẻ thời trang; SQL chấp nhận cả PostgreSQL và MySQL…">' + esc(r.ai.instructions) + '</textarea></label></div>' +
+      '<p class="notice" style="margin-top:12px">Khi bấm AI chấm, đề + bài làm + số liệu hành vi được gửi tới Anthropic API (không gửi họ tên, email, SĐT, file đính kèm). Chi phí tính theo tài khoản Anthropic của bạn, thường vài trăm đồng đến vài nghìn đồng / bài.</p>' +
+      '<div class="actions" style="margin-top:12px"><button class="btn ghost" id="s-ai-test"' + (r.ai.key_hint ? '' : ' disabled') + '>Kiểm tra kết nối</button><button class="btn primary" id="s-ai-save">Lưu cấu hình AI</button></div></section>' +
       // --- phân quyền
       '<section class="cfg"><h2>Phân quyền</h2><p class="muted small"><b>Quản trị viên</b> luôn có toàn quyền, gồm cả quản lý tài khoản quản trị và trang Cấu hình.</p>' +
       '<div class="tbl"><table class="perm"><thead><tr><th>Quyền</th><th>Quản trị viên</th>' + roles.map(k => '<th>' + esc(r.role_label[k]) + '</th>').join('') + '</tr></thead><tbody>' +
@@ -913,6 +1063,19 @@
       const v = $('#s-folder').value.trim(); if (!v) return toast('Để trống = dùng thư mục tự tạo', 'ok');
       const x = await api('adminCheckFolder', { folder: v });
       if (x.ok) toast('Mở được: ' + x.name, 'ok'); else toast(errText(x), 'err');
+    };
+    $('#s-ai-save').onclick = async () => {
+      const ai = { enabled: $('#s-ai-on').checked, model: $('#s-ai-model').value, instructions: $('#s-ai-ins').value };
+      const k = $('#s-ai-key').value.trim(); if (k) ai.api_key = k;
+      const x = await call('adminSaveSettings', { ai: ai }); if (!x.ok) return;
+      $('#s-ai-key').value = ''; $('#s-ai-key').placeholder = x.ai.key_hint ? 'Đã lưu ' + x.ai.key_hint + ' – để trống nếu không đổi' : 'sk-ant-…';
+      $('#s-ai-test').disabled = !x.ai.key_hint;
+      toast('Đã lưu cấu hình AI' + (x.ai.ready ? '' : (x.ai.enabled ? ' – còn thiếu API key' : ' (đang tắt)')), 'ok');
+    };
+    $('#s-ai-test').onclick = async () => {
+      const b = $('#s-ai-test'); b.disabled = true; b.textContent = 'Đang kiểm tra…';
+      const x = await api('adminAiTest'); b.disabled = false; b.textContent = 'Kiểm tra kết nối';
+      toast(x.ok ? 'Kết nối OK · ' + x.model + ' · ' + (x.ms / 1000).toFixed(1) + ' giây' : errText(x) + (x.detail ? ': ' + x.detail : ''), x.ok ? 'ok' : 'err');
     };
     $('#s-limit-save').onclick = async () => {
       const x = await call('adminSaveSettings', { upload_limits: { file_mb: Number($('#s-file-mb').value), total_mb: Number($('#s-total-mb').value) } }); if (!x.ok) return;

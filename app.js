@@ -70,6 +70,7 @@
     const boot = document.getElementById('boot'); if (boot) { boot.remove(); prefetchEditors(); }
     document.querySelectorAll('.view').forEach(v => v.classList.add('hidden'));
     $('#view-' + id).classList.remove('hidden');
+    document.body.classList.toggle('in-exam', id === 'exam');   // dùng cho chặn in
     window.scrollTo(0, 0);
   }
   function toast(msg, kind) {
@@ -523,6 +524,7 @@
         S.answers[qid] = Object.assign(S.answers[qid] || {}, { answer: value });
         draft.drop(qid, value);
         S.netErr = false;
+        if (S.evq.length) flushEvents();   // có mạng lại → gửi bù sự kiện
         if (!S.saving && !Object.keys(S.pending).length) setStatus('Đã lưu ' + new Date().toLocaleTimeString('vi-VN'), 'ok');
       } else if (r.error === 'ALREADY_SUBMITTED') {
         draft.clear();
@@ -601,31 +603,74 @@
 
   /* ---------------- ghi nhận hành vi + lớp che khi rời màn hình ---------------- */
   function inExam() { return !$('#view-exam').classList.contains('hidden'); }
-  S.away = false; S.picking = false;
+  /* Đếm rời màn hình:
+   * - 1 lần rời = mất focus / ẩn tab ≥ 150 ms (blur + visibilitychange cùng lúc chỉ tính 1).
+   * - Hộp chọn file: chỉ bỏ qua lần mất focus xảy ra NGAY sau khi bấm "Thêm file" (≤ 1,5 s), không treo cờ.
+   * - F5 / đóng tab: không tính (báo trễ 400 ms, trang đóng trước khi kịp gửi).
+   * - Ghi cả thời gian vắng mặt (tab_return); sự kiện gửi lỗi do mất mạng được giữ lại và gửi bù. */
+  S.away = false; S.pickAt = 0; S.awayAt = 0; S.evq = [];
+  function sendEvent(ev) {
+    api('event', ev).then(r => { if (!r.ok && (r.error === 'NETWORK' || r.error === 'SERVER_ERROR' || r.error === 'BUSY')) S.evq.push(ev); });
+  }
+  function flushEvents() { const q = S.evq.splice(0); q.forEach(sendEvent); }
   function leave(reason) {
-    if (!inExam() || S.away || S.picking) return;
-    S.away = true;
+    if (!inExam() || S.away) return;
+    if (Date.now() - S.pickAt < 1500) return;   // đang mở hộp chọn file
+    S.away = true; S.awayAt = Date.now();
     $('#away').classList.remove('hidden'); $('.exam').classList.add('blurred');
     $('#away-timer').textContent = $('#timer').textContent;
     flushAll();
-    api('event', { type: 'tab_hidden', detail: reason });
+    clearTimeout(S.awayT);
+    S.awayT = setTimeout(() => { if (S.away && !S.unloading) sendEvent({ type: 'tab_hidden', detail: reason }); }, 400);
   }
   function back() {
-    if (S.picking) S.picking = false;
+    S.pickAt = 0;
     if (!S.away) return;
     S.away = false;
     $('#away').classList.add('hidden'); $('.exam').classList.remove('blurred');
+    const secs = Math.round((Date.now() - S.awayAt) / 1000);
+    if (secs >= 1 && inExam()) sendEvent({ type: 'tab_return', detail: secs + 's' });
   }
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') leave('tab'); else back(); });
   window.addEventListener('blur', () => setTimeout(() => { if (!document.hasFocus()) leave('window'); }, 150));
   window.addEventListener('focus', back);
-  // Hộp chọn file của hệ điều hành cũng làm mất focus → không tính là rời màn hình
-  document.addEventListener('click', e => { if (e.target.closest('.file-btn')) S.picking = true; }, true);
+  // Hộp chọn file của hệ điều hành cũng làm mất focus → bỏ qua đúng lần đó
+  document.addEventListener('click', e => { if (e.target.closest('.file-btn')) S.pickAt = Date.now(); }, true);
   function logPaste(q, e) {
     const text = (e.clipboardData && e.clipboardData.getData('text')) || '';
     if (text.length > 200) api('event', { type: 'paste', detail: q.question_id + ' ' + text.length + ' ký tự' });
   }
-  window.addEventListener('online', () => { if (inExam()) Object.keys(S.pending).forEach(k => queueSave(k, 0)); });
+  /* ---------------- chống sao chép / in đề ----------------
+   * Trên màn làm bài: chặn bôi đen, sao chép, cắt, chuột phải, kéo thả chữ, Ctrl/⌘+A/C/X/P/S/U và in trang
+   * với NỘI DUNG ĐỀ. Ô trả lời (trình soạn thảo, ô code, ô nhập) vẫn sao chép / dán bình thường.
+   * Mỗi lần cố sao chép / in được ghi nhận (gộp, tối đa 1 lần / 3 giây). Lưu ý: không ngăn được chụp màn hình. */
+  const inAnswer = el => !!(el && el.closest && el.closest('.ql-editor, .CodeMirror, textarea, input, [contenteditable="true"]'));
+  const selInAnswer = () => { const s = window.getSelection && window.getSelection(); return !s || s.isCollapsed || inAnswer(s.anchorNode && (s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentElement)); };
+  let guardT = 0, guardN = 0;
+  function guardHit(kind) {
+    toast(kind === 'print' ? 'Không được in nội dung bài làm.' : 'Không được sao chép nội dung đề bài.', 'err');
+    guardN++;
+    const now = Date.now(); if (now - guardT < 3000) return; guardT = now;
+    const q = S.data && S.data.questions && S.data.questions[S.current];
+    api('event', { type: 'copy_blocked', detail: kind + ' ' + (q ? q.question_id : '') + (guardN > 1 ? ' (x' + guardN + ')' : '') }); guardN = 0;
+  }
+  ['copy', 'cut'].forEach(t => document.addEventListener(t, e => {
+    if (!inExam() || (inAnswer(e.target) && selInAnswer())) return;
+    e.preventDefault(); if (e.clipboardData) e.clipboardData.setData('text/plain', ''); guardHit(t);
+  }, true));
+  document.addEventListener('contextmenu', e => { if (inExam() && !inAnswer(e.target)) { e.preventDefault(); guardHit('menu'); } }, true);
+  document.addEventListener('selectstart', e => { if (inExam() && !inAnswer(e.target)) e.preventDefault(); }, true);
+  document.addEventListener('dragstart', e => { if (inExam() && !inAnswer(e.target)) e.preventDefault(); }, true);
+  document.addEventListener('keydown', e => {
+    if (!inExam() || !(e.ctrlKey || e.metaKey)) return;
+    const k = String(e.key || '').toLowerCase();
+    if (k === 'p') { e.preventDefault(); e.stopPropagation(); guardHit('print'); }
+    else if (k === 's' || k === 'u') { e.preventDefault(); guardHit(k === 's' ? 'save' : 'source'); }
+    else if ((k === 'a' || k === 'c' || k === 'x') && !inAnswer(e.target)) { e.preventDefault(); if (k !== 'a') guardHit(k === 'c' ? 'copy' : 'cut'); }
+  }, true);
+  window.addEventListener('beforeprint', () => { if (inExam()) guardHit('print'); });
+
+  window.addEventListener('online', () => { if (inExam()) { Object.keys(S.pending).forEach(k => queueSave(k, 0)); flushEvents(); } });
   window.addEventListener('pagehide', () => { if (inExam()) { S.unloading = true; flushAll(); } });
   window.addEventListener('beforeunload', e => {
     if (inExam() && (Object.keys(S.pending).length || S.saving)) { flushAll(); e.preventDefault(); e.returnValue = ''; }
