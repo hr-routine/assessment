@@ -311,3 +311,10 @@ Trình soạn thảo (Quill, CodeMirror, ~200 KB) tải ngầm sau khi form đă
 - Báo cáo dùng điểm **đã lưu**. Nếu đang sửa điểm mà chưa lưu, hệ thống nhắc bấm Lưu nháp trước.
 - Nhật ký ghi `result_exported`. Tên file: `KetQua_<Mã>_<Tên>_<Đề>.docx`.
 - (v2.20.1) Mỗi file đính kèm trong báo cáo có 2 link: **Tải qua webapp** (`admin.html#grade/<mã>/<đề>/file/<id>`: đăng nhập là tự tải; máy chủ kiểm tra quyền chấm và file phải thuộc bài nộp) và **Mở trên Drive** (cần quyền xem thư mục lưu bài nộp).
+
+## Tổng quan & lọc (v2.21)
+- **Thẻ số liệu bấm được**: *Cần chấm · Đã chấm (mới) · Đang làm bài · Đã nộp* → đổi danh sách bên dưới; thẻ đang chọn giữ nền đen. *Ứng viên · Bị khoá · Bài test · Nhóm* (có ↗) → mở trang tương ứng; Ứng viên/Bị khoá mở sẵn bộ lọc.
+- **Bộ lọc**: Bài test + Thời gian (Mọi thời gian · Hôm nay · 7 ngày · 30 ngày · Tháng này · Tháng trước · Tuỳ chọn Từ–Đến). Lọc theo **ngày nộp**; riêng thẻ Đang làm bài lọc theo ngày bắt đầu. Khi đang lọc, thẻ hiện `số đã lọc / tổng`. Thẻ và bộ lọc được nhớ trong phiên làm việc.
+- **Danh sách Đã chấm**: điểm (%), rời tab, nhận xét, người chấm + thời gian chấm, nút *Xuất kết quả* và *Xem bài*. **Đã nộp**: gộp chờ chấm + đã chấm, có cột trạng thái chấm.
+- **Ứng viên**: thêm lọc **Bài test**. Trạng thái chia nhóm: Tài khoản (Hoạt động / Bị khoá / Vô hiệu) · Bài test (Có bài chờ chấm / **Có bài đã chấm** / Có bài đang làm / Chưa làm bài nào) · Khác (Đã lưu trữ / Tất cả). Hiện số ứng viên khớp lọc; bộ lọc được nhớ.
+- Danh sách chờ chấm và đã chấm trên Tổng quan tăng giới hạn từ 20/50 lên 300 bài.

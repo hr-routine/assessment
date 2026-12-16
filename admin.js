@@ -67,7 +67,7 @@
   const fmt = iso => iso ? new Date(iso).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' }) : '—';
   const toLocalInput = iso => { if (!iso) return ''; const d = new Date(iso); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
   const fromLocalInput = v => v ? new Date(v).toISOString() : '';
-  const FE_VERSION = '2.20.1';
+  const FE_VERSION = '2.21.0';
   /** Số phút → "1 giờ 05 phút" / "42 phút". */
   const mins = m => { m = Math.max(0, Math.round(m)); return m < 60 ? m + ' phút' : Math.floor(m / 60) + ' giờ' + (m % 60 ? ' ' + String(m % 60).padStart(2, '0') + ' phút' : ''); };
   const REASON = { submit: 'tự bấm nộp', auto_timeout: 'hết giờ, hệ thống tự nộp', group_changed: 'đóng khi đổi nhóm', archived: 'đóng khi lưu trữ' };
@@ -300,34 +300,117 @@
     $$('.side a').forEach(a => a.classList.toggle('active', a.dataset.nav === (page === 'grade' ? 'candidates' : page)));
     const cur = $('.side a.active'); if ($('#nav-cur')) $('#nav-cur').textContent = page === 'grade' ? 'Chấm bài' : (cur ? cur.textContent : 'Tổng quan');
     navOpen(false);
-    const fn = { dashboard: viewDashboard, candidates: viewCandidates, groups: viewGroups, tests: viewTests,
+    const fn = { dashboard: viewDashboard, candidates: () => viewCandidates(parts[1]), groups: viewGroups, tests: viewTests,
       admins: viewAdmins, logs: viewLogs, settings: viewSettings, grade: () => viewGrade(parts[1], parts[2], parts[3] === 'file' ? parts[4] : '') }[page] || viewDashboard;
     $('#panel').innerHTML = '<p class="muted">Đang tải…</p>';
     fn();
   }
 
   /* ------------------------------ dashboard ------------------------------ */
+  /* Tổng quan: thẻ số liệu bấm được → danh sách tương ứng; lọc theo bài test + thời gian. Trạng thái lọc giữ trong phiên. */
+  const DASH_KEY = 'rt_dash';
+  const dashState = () => { try { return Object.assign({ tab: 'to_grade', test: '', range: 'all', from: '', to: '' }, JSON.parse(sessionStorage.getItem(DASH_KEY) || '{}')); } catch (_) { return { tab: 'to_grade', test: '', range: 'all', from: '', to: '' }; } };
+  const saveDash = st => { try { sessionStorage.setItem(DASH_KEY, JSON.stringify(st)); } catch (_) {} };
+  const RANGES = [['all', 'Mọi thời gian'], ['today', 'Hôm nay'], ['7d', '7 ngày qua'], ['30d', '30 ngày qua'], ['month', 'Tháng này'], ['lastmonth', 'Tháng trước'], ['custom', 'Tuỳ chọn khoảng ngày…']];
+  /** [from, to) theo giờ máy người dùng; null = không giới hạn. */
+  function rangeBounds(st) {
+    const d0 = d => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; }, now = new Date(), today = d0(now), day = 864e5;
+    switch (st.range) {
+      case 'today': return [today, new Date(+today + day)];
+      case '7d': return [new Date(+today - 6 * day), new Date(+today + day)];
+      case '30d': return [new Date(+today - 29 * day), new Date(+today + day)];
+      case 'month': return [new Date(now.getFullYear(), now.getMonth(), 1), new Date(now.getFullYear(), now.getMonth() + 1, 1)];
+      case 'lastmonth': return [new Date(now.getFullYear(), now.getMonth() - 1, 1), new Date(now.getFullYear(), now.getMonth(), 1)];
+      case 'custom': return [st.from ? d0(st.from + 'T00:00') : null, st.to ? new Date(+d0(st.to + 'T00:00') + day) : null];
+      default: return [null, null];
+    }
+  }
   async function viewDashboard() {
     const r = await call('adminDashboard'); if (!r.ok) return;
-    A.aiReady = !!(r.ai && r.ai.ready);
-    const s = r.stats;
-    const stat = (k, v, hl, tip) => '<div class="stat' + (hl ? ' hl' : '') + '" title="' + esc(tip || k) + '"><div class="k">' + k + '</div><div class="v">' + v + '</div></div>';
+    A.aiReady = !!(r.ai && r.ai.ready); A.dash = r;
+    renderDashboard();
+  }
+  function renderDashboard() {
+    const r = A.dash, s = r.stats, st = dashState();
+    const graded = r.graded || [], toGrade = r.to_grade || [], inProg = r.in_progress || [];
+    // danh sách bài test có trong dữ liệu
+    const tests = {}; toGrade.concat(graded, inProg).forEach(x => { tests[x.test_id] = x.test_name || x.test_id; });
+    const [from, to] = rangeBounds(st);
+    const inRange = iso => { if (!from && !to) return true; if (!iso) return false; const t = new Date(iso); return (!from || t >= from) && (!to || t < to); };
+    const keep = (x, dateField) => (!st.test || x.test_id === st.test) && inRange(x[dateField]);
+    const L = {
+      to_grade: toGrade.filter(x => keep(x, 'submitted_at')),
+      graded: graded.filter(x => keep(x, 'submitted_at')),
+      in_progress: inProg.filter(x => keep(x, 'started_at'))
+    };
+    L.submitted = L.to_grade.map(x => Object.assign({ _st: 'to_grade' }, x)).concat(L.graded.map(x => Object.assign({ _st: 'graded' }, x)))
+      .sort((a, b) => new Date(b.submitted_at || 0) - new Date(a.submitted_at || 0));
+    const filtered = !!(st.test || st.range !== 'all');
+    const card = (key, k, v, tip, hl) => '<button type="button" class="stat' + (hl ? ' hl' : '') + (st.tab === key ? ' on' : '') + '" data-tab="' + key + '" aria-pressed="' + (st.tab === key) + '" title="' + esc(tip) + '"><div class="k">' + k + '</div><div class="v">' + v + '</div></button>';
+    const link = (href, k, v, tip, hl) => '<a class="stat link" href="' + href + '" title="' + esc(tip) + '"><div class="k">' + k + ' ↗</div><div class="v">' + v + '</div></a>';
+    const sub = n => filtered ? '<small> / ' + n + '</small>' : '';
     $('#panel').innerHTML = '<div class="panel-head"><h1>Tổng quan</h1></div>' +
-      '<div class="stats">' + stat('Cần chấm', s.to_grade, s.to_grade > 0) + stat('Đang làm bài', s.in_progress) + stat('Đã nộp', s.submitted) +
-      stat('Ứng viên', s.active_candidates + '<small> / ' + s.candidates + '</small>', false, 'Ứng viên đang hoạt động / tổng số') + stat('Bị khoá', s.locked_candidates, s.locked_candidates > 0, 'Tài khoản ứng viên bị khoá') +
-      stat('Bài test', s.tests, false, 'Bài test đang mở') + stat('Nhóm', s.groups, false, 'Nhóm bài test') + '</div>' +
-      (n => '<div class="h2-row"><h2>Bài chờ chấm</h2>' + (n && can('grade') ? '<button class="btn sm primary" id="imp-all">✦ Nhập nháp Claude (' + n + ' bài)</button>' : '') + '</div>')(r.to_grade.filter(x => x.claude_draft).length) + table(['Ứng viên', 'Bài test', 'Nộp lúc · thời gian làm', 'Điểm', 'Rời tab', 'AI nhận xét', ''], r.to_grade.map(x => [
-        esc(x.full_name) + '<div class="sub">' + esc(x.candidate_id) + '</div>', esc(x.test_name), fmt(x.submitted_at) + timeSub(x),
+      '<div class="stats">' +
+        card('to_grade', 'Cần chấm', L.to_grade.length + sub(s.to_grade), 'Bài đã nộp, chưa hoàn tất chấm', L.to_grade.length > 0) +
+        card('graded', 'Đã chấm', L.graded.length + sub(s.graded), 'Bài đã hoàn tất chấm') +
+        card('in_progress', 'Đang làm bài', L.in_progress.length + sub(s.in_progress), 'Ứng viên đang làm bài') +
+        card('submitted', 'Đã nộp', L.submitted.length + sub(s.submitted), 'Tất cả bài đã nộp (chờ chấm + đã chấm)') +
+        link('#candidates/ACTIVE', 'Ứng viên', s.active_candidates + '<small> / ' + s.candidates + '</small>', 'Ứng viên đang hoạt động / tổng số – mở trang Ứng viên') +
+        link('#candidates/LOCKED', 'Bị khoá', s.locked_candidates, 'Tài khoản ứng viên bị khoá – mở trang Ứng viên', s.locked_candidates > 0) +
+        link('#tests', 'Bài test', s.tests, 'Bài test đang mở') + link('#groups', 'Nhóm', s.groups, 'Nhóm bài test') +
+      '</div>' +
+      '<div class="toolbar dash-filter">' +
+        '<label class="f-inline">Bài test<select id="d-test"><option value="">Tất cả bài test</option>' + Object.keys(tests).sort().map(id => '<option value="' + esc(id) + '"' + (st.test === id ? ' selected' : '') + '>' + esc(tests[id]) + ' (' + esc(id) + ')</option>').join('') + '</select></label>' +
+        '<label class="f-inline">' + (st.tab === 'in_progress' ? 'Ngày bắt đầu' : 'Ngày nộp') + '<select id="d-range">' + RANGES.map(([v, t]) => '<option value="' + v + '"' + (st.range === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' +
+        (st.range === 'custom' ? '<label class="f-inline">Từ<input type="date" id="d-from" value="' + esc(st.from) + '"></label><label class="f-inline">Đến<input type="date" id="d-to" value="' + esc(st.to) + '"></label>' : '') +
+        (filtered ? '<button type="button" class="btn xs ghost" id="d-clear">Xoá lọc</button>' : '') +
+      '</div>' +
+      '<div id="dash-list"></div>';
+    const title = { to_grade: 'Bài chờ chấm', graded: 'Bài đã chấm', in_progress: 'Đang làm bài', submitted: 'Bài đã nộp' }[st.tab] || 'Bài chờ chấm';
+    const scoreCell = x => '<b>' + (x.total_score == null ? 0 : x.total_score) + '</b> / ' + (x.max_score == null ? '—' : x.max_score) +
+      (x.max_score ? ' <span class="sub">(' + Math.round((x.total_score || 0) / x.max_score * 100) + '%)</span>' : '');
+    const nameCell = x => esc(x.full_name) + '<div class="sub">' + esc(x.candidate_id) + '</div>';
+    const gradeLink = (x, label, cls) => can('candidates_view', 'grade') ? '<a class="btn xs ' + (cls || '') + '" href="#grade/' + encodeURIComponent(x.candidate_id) + '/' + encodeURIComponent(x.test_id) + '">' + label + '</a>' : '';
+    let html = '';
+    if (st.tab === 'graded') {
+      html = '<div class="h2-row"><h2>' + title + ' <span class="sub">(' + L.graded.length + ')</span></h2></div>' + table(['Ứng viên', 'Bài test', 'Nộp lúc · thời gian làm', 'Điểm', 'Rời tab', 'Nhận xét', 'Chấm bởi', ''], L.graded.map(x => [
+        nameCell(x), esc(x.test_name), fmt(x.submitted_at) + timeSub(x), scoreCell(x), behaviorCell(x), x.ai ? aiCellInner(x) : '<span class="sub">—</span>',
+        esc(x.graded_by || '—') + '<div class="sub">' + fmt(x.graded_at) + '</div>',
+        '<div class="actions">' + (can('grade') ? '<button class="btn xs" data-result="' + esc(x.candidate_id) + '|' + esc(x.test_id) + '">Xuất kết quả</button>' : '') + gradeLink(x, 'Xem bài', 'primary') + '</div>']));
+    } else if (st.tab === 'in_progress') {
+      html = '<h2>' + title + ' <span class="sub">(' + L.in_progress.length + ')</span></h2>' + table(['Ứng viên', 'Bài test', 'Bắt đầu', 'Hạn nộp', 'Rời tab', ''], L.in_progress.map(x => [
+        nameCell(x), esc(x.test_name), fmt(x.started_at), fmt(x.deadline_at) + (u => u ? '<div class="sub">đã làm ' + mins(u.used) + ' · ' + (u.left > 0 ? 'còn ' + mins(u.left) : '<span class="t-warn">quá hạn</span>') + (u.ext ? ' · gia hạn +' + mins(u.ext) : '') + '</div>' : '')(timeUse(x)), String(x.tab_switch_count || 0),
+        can('attempts_manage') ? '<button class="btn xs" data-extend="' + esc(x.candidate_id) + '|' + esc(x.test_id) + '">Gia hạn</button>' : '']));
+    } else if (st.tab === 'submitted') {
+      html = '<h2>' + title + ' <span class="sub">(' + L.submitted.length + ')</span></h2>' + table(['Ứng viên', 'Bài test', 'Nộp lúc · thời gian làm', 'Trạng thái chấm', 'Điểm', 'Nhận xét', ''], L.submitted.map(x => [
+        nameCell(x), esc(x.test_name), fmt(x.submitted_at) + timeSub(x),
+        x._st === 'graded' ? '<span class="pill active">Đã chấm</span><div class="sub">' + esc(x.graded_by || '') + '</div>' : '<span class="pill warn">Chờ chấm</span>',
+        scoreCell(x), x.ai ? aiCellInner(x) : '<span class="sub">—</span>',
+        '<div class="actions">' + gradeLink(x, x._st === 'graded' ? 'Xem bài' : (can('grade') ? 'Chấm bài' : 'Xem bài'), 'primary') + '</div>']));
+    } else {
+      const nDraft = L.to_grade.filter(x => x.claude_draft).length;
+      html = '<div class="h2-row"><h2>' + title + ' <span class="sub">(' + L.to_grade.length + ')</span></h2>' + (nDraft && can('grade') ? '<button class="btn sm primary" id="imp-all">✦ Nhập nháp Claude (' + nDraft + ' bài)</button>' : '') + '</div>' +
+        table(['Ứng viên', 'Bài test', 'Nộp lúc · thời gian làm', 'Điểm', 'Rời tab', 'AI nhận xét', ''], L.to_grade.map(x => [
+        nameCell(x), esc(x.test_name), fmt(x.submitted_at) + timeSub(x),
         (x.ai ? '<b>' + x.total_score + '</b> / ' + x.max_score + '<div class="sub">tự động ' + (x.auto_score || 0) + ' + AI nháp</div>'
               : (x.auto_score == null ? 0 : x.auto_score) + ' / ' + (x.max_score == null ? '—' : x.max_score) + '<div class="sub">tự động</div>'),
-        behaviorCell(x),
-        aiCell(x),
+        behaviorCell(x), aiCell(x),
         '<div class="actions">' + (can('grade') && x.claude_draft ? '<button class="btn xs" data-imp="' + esc(x.candidate_id) + '|' + esc(x.test_id) + '">Nhập nháp Claude</button>' : '') + (can('grade') && A.aiReady ? '<button class="btn xs" data-ai="' + esc(x.candidate_id) + '|' + esc(x.test_id) + '">' + (x.ai ? 'AI chấm lại' : '✦ AI chấm') + '</button>' : '') +
-        (can('candidates_view', 'grade') ? '<a class="btn xs primary" href="#grade/' + encodeURIComponent(x.candidate_id) + '/' + encodeURIComponent(x.test_id) + '">' + (can('grade') ? 'Chấm bài' : 'Xem bài') + '</a>' : '') + '</div>'])) +
-      '<h2>Đang làm bài</h2>' + table(['Ứng viên', 'Bài test', 'Bắt đầu', 'Hạn nộp', 'Rời tab', ''], r.in_progress.map(x => [
-        esc(x.full_name), esc(x.test_name), fmt(x.started_at), fmt(x.deadline_at) + (u => u ? '<div class="sub">đã làm ' + mins(u.used) + ' · ' + (u.left > 0 ? 'còn ' + mins(u.left) : '<span class="t-warn">quá hạn</span>') + (u.ext ? ' · gia hạn +' + mins(u.ext) : '') + '</div>' : '')(timeUse(x)), String(x.tab_switch_count || 0),
-        can('attempts_manage') ? '<button class="btn xs" data-extend="' + esc(x.candidate_id) + '|' + esc(x.test_id) + '">Gia hạn</button>' : '']));
+        gradeLink(x, can('grade') ? 'Chấm bài' : 'Xem bài', 'primary') + '</div>']));
+    }
+    $('#dash-list').innerHTML = html;
+    // sự kiện: thẻ, lọc
+    const set = patch => { saveDash(Object.assign(dashState(), patch)); renderDashboard(); };
+    $$('[data-tab]').forEach(b => b.onclick = () => set({ tab: b.dataset.tab }));
+    $('#d-test').onchange = e => set({ test: e.target.value });
+    $('#d-range').onchange = e => set({ range: e.target.value });
+    if ($('#d-from')) { $('#d-from').onchange = e => set({ from: e.target.value }); $('#d-to').onchange = e => set({ to: e.target.value }); }
+    if ($('#d-clear')) $('#d-clear').onclick = () => set({ test: '', range: 'all', from: '', to: '' });
     $$('[data-extend]').forEach(b => b.onclick = () => extendAttempt(...b.dataset.extend.split('|')).then(ok => ok && viewDashboard()));
+    $$('[data-result]').forEach(b => b.onclick = async () => {
+      const [cid, tid] = b.dataset.result.split('|'); b.disabled = true;
+      const x = await call('adminGetAttempt', { candidate_id: cid, test_id: tid }); b.disabled = false; if (x.ok) exportResult(x);
+    });
     $$('[data-imp]').forEach(b => b.onclick = async () => {
       const [cid, tid] = b.dataset.imp.split('|');
       if (await importDrafts({ candidate_id: cid, test_id: tid }, b)) viewDashboard();
@@ -410,7 +493,9 @@
     const g = await call('adminListGroups'); if (g.ok) { A.groups = g.groups; A.tests = g.tests; }
   }
 
-  async function viewCandidates() {
+  const CAND_KEY = 'rt_cand';
+  const candState = () => { try { return JSON.parse(sessionStorage.getItem(CAND_KEY) || '{}'); } catch (_) { return {}; } };
+  async function viewCandidates(preset) {
     const [r] = await Promise.all([call('adminListCandidates'), loadRefs()]);
     if (!r.ok) return;
     A.candidates = r.candidates;
@@ -418,21 +503,40 @@
       (can('candidates_edit') ? '<button class="btn primary" id="btn-new-cand">+ Thêm ứng viên</button>' : '') + '</div>' +
       '<div class="toolbar" style="margin-bottom:12px"><input id="f-q" placeholder="Tìm tên, username, email…">' +
       '<select id="f-group"><option value="">Tất cả nhóm</option>' + A.groups.map(g => '<option value="' + esc(g.group_id) + '">' + esc(g.group_name) + '</option>').join('') + '</select>' +
-      '<select id="f-status"><option value="">Đang dùng (ẩn lưu trữ)</option><option value="ACTIVE">Hoạt động</option><option value="LOCKED">Bị khoá</option><option value="DISABLED">Vô hiệu</option><option value="TO_GRADE">Có bài chờ chấm</option>' +
-      '<option value="ARCHIVED">Đã lưu trữ</option><option value="ALL">Tất cả (gồm lưu trữ)</option></select></div>' +
+      '<select id="f-test"><option value="">Tất cả bài test</option>' + (A.tests || []).map(t => '<option value="' + esc(t.test_id) + '">' + esc(t.test_name) + ' (' + esc(t.test_id) + ')</option>').join('') + '</select>' +
+      '<select id="f-status"><option value="">Đang dùng (ẩn lưu trữ)</option>' +
+      '<optgroup label="Tài khoản"><option value="ACTIVE">Hoạt động</option><option value="LOCKED">Bị khoá</option><option value="DISABLED">Vô hiệu</option></optgroup>' +
+      '<optgroup label="Bài test"><option value="TO_GRADE">Có bài chờ chấm</option><option value="GRADED">Có bài đã chấm</option><option value="IN_PROGRESS">Có bài đang làm</option><option value="NOT_STARTED">Chưa làm bài nào</option></optgroup>' +
+      '<optgroup label="Khác"><option value="ARCHIVED">Đã lưu trữ</option><option value="ALL">Tất cả (gồm lưu trữ)</option></optgroup></select>' +
+      '<span class="sub" id="f-count"></span></div>' +
       '<div id="cand-table"></div><div id="cand-foot"></div>';
-    ['#f-q', '#f-group', '#f-status'].forEach(s => $(s).addEventListener('input', renderCandTable));
+    const cs = candState();
+    ['q', 'group', 'test', 'status'].forEach(k => { const el = $('#f-' + k); if (cs[k] != null && [...(el.options || [{ value: cs[k] }])].some(o => o.value === cs[k])) el.value = cs[k]; });
+    if (preset) $('#f-status').value = preset;   // từ thẻ ở Tổng quan (#candidates/LOCKED …)
+    ['#f-q', '#f-group', '#f-test', '#f-status'].forEach(s => $(s).addEventListener('input', () => {
+      try { sessionStorage.setItem(CAND_KEY, JSON.stringify({ q: $('#f-q').value, group: $('#f-group').value, test: $('#f-test').value, status: $('#f-status').value })); } catch (_) {}
+      renderCandTable();
+    }));
     if (can('candidates_edit')) $('#btn-new-cand').onclick = () => editCandidate(null);
     renderCandTable();
   }
 
   function renderCandTable() {
-    const q = $('#f-q').value.trim().toLowerCase(), g = $('#f-group').value, st = $('#f-status').value;
+    const q = $('#f-q').value.trim().toLowerCase(), g = $('#f-group').value, st = $('#f-status').value, tf = $('#f-test').value;
+    const atts = c => c.attempts.filter(a => !tf || a.test_id === tf);
+    const ATT = {
+      TO_GRADE: c => atts(c).some(a => a.status === 'SUBMITTED' && !a.graded),
+      GRADED: c => atts(c).some(a => a.status === 'SUBMITTED' && a.graded),
+      IN_PROGRESS: c => atts(c).some(a => a.status === 'IN_PROGRESS'),
+      NOT_STARTED: c => atts(c).length > 0 && atts(c).every(a => a.status === 'NEW')
+    };
     const list = A.candidates.filter(c =>
       (!q || [c.full_name, c.username, c.email, c.candidate_id].join(' ').toLowerCase().indexOf(q) >= 0) &&
       (!g || c.group_id === g) &&
+      (!tf || c.attempts.some(a => a.test_id === tf)) &&
       (st === 'ALL' || (st === 'ARCHIVED' ? c.status === 'ARCHIVED' : c.status !== 'ARCHIVED' &&
-        (!st || (st === 'TO_GRADE' ? c.attempts.some(a => a.status === 'SUBMITTED' && !a.graded) : c.status === st)))));
+        (!st || (ATT[st] ? ATT[st](c) : c.status === st)))));
+    $('#f-count').textContent = list.length + ' ứng viên';
     const nArc = A.candidates.filter(c => c.status === 'ARCHIVED').length;
     $('#cand-foot').innerHTML = nArc && st !== 'ARCHIVED' && st !== 'ALL'
       ? '<p class="sub" style="margin-top:-12px">' + nArc + ' ứng viên đã lưu trữ đang được ẩn · <a href="#" id="show-arc">Xem</a></p>' : '';
@@ -442,7 +546,7 @@
       esc(c.group_name || c.group_id),
       (c.open_from || c.open_until ? '<div class="small">' + (c.open_from ? fmt(c.open_from) : 'Ngay') + '<br>→ ' + (c.open_until ? fmt(c.open_until) : 'không giới hạn') + '</div>' : '<span class="sub">Không giới hạn</span>'),
       pill(c.status) + (c.failed_logins ? '<div class="sub">sai MK ' + c.failed_logins + ' lần</div>' : ''),
-      c.attempts.map(a => '<button class="chip" data-att="' + esc(c.candidate_id) + '|' + esc(a.test_id) + '">' + esc(a.test_id) + ' ' + pill(a.status) +
+      c.attempts.map(a => '<button class="chip' + (tf && a.test_id === tf ? ' on' : '') + '" data-att="' + esc(c.candidate_id) + '|' + esc(a.test_id) + '">' + esc(a.test_id) + ' ' + pill(a.status) +
         (a.status === 'SUBMITTED' ? ' <b>' + (a.total_score == null ? 0 : a.total_score) + '/' + (a.max_score == null ? '?' : a.max_score) + '</b>' + (a.graded ? ' ✓' : '') : '') + '</button>').join(''),
       !can('candidates_edit') ? '' : c.status === 'ARCHIVED'
         ? '<div class="actions"><button class="btn xs" data-restore="' + esc(c.candidate_id) + '">Khôi phục</button>' +
