@@ -176,3 +176,31 @@ a:hover { color: #000; }
   body.in-exam > *:not(.print-block) { display: none !important; }
   body.in-exam .print-block { display: block !important; padding: 80px 40px; font: 600 18px/1.5 system-ui, sans-serif; text-align: center; }
 }
+
+/* ---------- Điện thoại (v2.18): thanh trên gọn, danh sách câu sổ xuống ---------- */
+.qnav-toggle { display: none; }
+@media (max-width: 820px) {
+  #view-exam .topbar { height: 52px; padding: 0 10px; gap: 8px; }
+  #view-exam .tb-left .brand { display: none; }
+  #view-exam #exam-title { font-size: 14px; }
+  #view-exam .tb-right { gap: 8px; flex: none; }
+  #view-exam .timer { font-size: 17px; min-width: 0; }
+  #view-exam #submit-btn { white-space: nowrap; padding: 8px 14px; }
+  .qnav { display: block; position: sticky; top: 52px; z-index: 8; padding: 0; overflow: visible; }
+  .qnav-toggle { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 14px; background: #fff; border: 0;
+    font: inherit; font-size: 14px; color: var(--ink); cursor: pointer; text-align: left; }
+  .qnav-toggle .qt-ico { font-size: 16px; }
+  .qnav-toggle .qt-done { margin-left: auto; color: var(--muted); font-size: 13px; }
+  .qnav-toggle .qt-caret { font-size: 11px; color: var(--muted); transition: transform .15s; }
+  .qnav.open .qnav-toggle .qt-caret { transform: rotate(180deg); }
+  .qnav .nav-progress { position: static; margin: 0; padding: 0; border: 0; }
+  .qnav .nav-progress .np-row { display: none; }
+  .qnav .np-bar { height: 3px; border-radius: 0; margin: 0; }
+  .qnav .nav-sec, .qnav .nav-item { display: none; }
+  .qnav.open { display: flex; flex-wrap: wrap; gap: 6px; align-content: flex-start; max-height: 62vh; overflow-y: auto;
+    padding: 0 12px 12px; box-shadow: 0 12px 24px rgba(0,0,0,.12); }
+  .qnav.open .qnav-toggle, .qnav.open .nav-progress { flex: 0 0 calc(100% + 24px); margin: 0 -12px 4px; }
+  .qnav.open .nav-sec { display: block; flex: 0 0 100%; margin: 6px 0 0; font-size: 11px; }
+  .qnav.open .nav-item { display: inline-flex; width: auto; padding: 2px; }
+  .qnav.open .nav-item .n { flex-basis: 34px; width: 34px; height: 34px; font-size: 13px; }
+}

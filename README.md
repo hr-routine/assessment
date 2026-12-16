@@ -274,3 +274,17 @@ Trình soạn thảo (Quill, CodeMirror, ~200 KB) tải ngầm sau khi form đă
 - Webapp: Tổng quan hiện "✦ Có nháp Claude chưa nhập" + nút **Nhập nháp Claude** (từng bài hoặc tất cả); trang Chấm bài có thanh **Nhập nháp Claude** + ô "Ghi đè".
 - Khi nhập: áp đủ quy tắc như API (chặn điểm, bước 0,5, câu trống = 0, giữ câu chấm tay, tiền tố "AI:"), tính lại tổng, lưu nhận xét tổng; bài vẫn ở Bài chờ chấm.
 - Trạng thái dòng nháp: NEW → IMPORTED (hoặc SUPERSEDED nếu có nháp mới hơn, ERROR nếu JSON hỏng). Nháp tạo trước thời điểm nộp (lượt cũ trước khi làm lại) bị bỏ qua.
+
+## Giao diện điện thoại (v2.18)
+- **Quản trị**: thanh trên 1 dòng gồm nút **☰ + tên trang hiện tại**. Bấm để sổ menu, trong đó có cả tài khoản, Đổi mật khẩu, Đăng xuất, phiên bản. Chọn mục, chạm ra ngoài hoặc Esc thì đóng.
+- Bảng dữ liệu hiện thành **thẻ** (nhãn: giá trị). Bảng ma trận (thang điểm, phân loại mức độ, phân quyền) giữ dạng bảng, cuộn ngang.
+- Ô số liệu Tổng quan chia 3 cột gọn. Thanh tổng điểm ở trang Chấm bài thấp, nút không xuống dòng.
+- **Làm bài**: thanh trên gọn (tên đề, đồng hồ, Nộp bài). Danh sách câu thu thành thanh **"☰ Câu x/y · Đã trả lời a/b ▾"**, bấm để sổ lưới số câu theo phần.
+- Đã kiểm tra ở bề ngang 360px và 412px; máy tính giữ nguyên bố cục cũ.
+
+## Xuất câu hỏi ra Word để làm bổ sung (v2.19)
+- **Bài test & Import → Xuất .docx**: chọn 1 hoặc nhiều câu (Tất cả / Chỉ tự luận & code / Bỏ chọn), điền họ tên, mã ứng viên, thời gian nhận đề, hạn nộp; hướng dẫn lấy sẵn từ bài test và sửa được cho riêng file này.
+- **Chấm bài → Xuất câu làm bổ sung**: tự điền tên và mã ứng viên, **chọn sẵn các câu ứng viên còn bỏ trống**.
+- File chỉ chứa **đề**: bối cảnh, yêu cầu, phương án trắc nghiệm, điểm tối đa và khung "Bài làm" dưới mỗi câu. Không có đáp án, tiêu chí chấm hay dấu hiệu trừ điểm.
+- File được tạo trên trình duyệt, không lưu lên Drive; Nhật ký ghi `questions_exported` (ai xuất, đề nào, cho ai, câu nào).
+- Thư viện `vendor/docx/docx.iife.js` (docx 9.8.1, MIT, ~1,2 MB) và `admin-export.js` chỉ tải khi mở hộp xuất.

@@ -162,3 +162,78 @@ textarea.ai-note { background: #fbfaff; border-color: #d9cff5; }
 .h2-row h2{margin-bottom:10px}
 .cd-flag{margin-top:4px;font-size:12px;font-weight:600;color:#6d28d9}
 .ai-bar.cd{background:#f5f3ff;border-color:#c4b5fd}
+
+/* ---------- Điện thoại / máy tính bảng (v2.18) ----------
+   Nguyên tắc: thanh trên 1 dòng (☰ + tên trang); menu & tài khoản nằm trong panel sổ xuống;
+   bảng → thẻ; số liệu tổng quan 3 cột gọn; thanh thao tác dính đáy nhưng thấp. */
+.nav-toggle, .side-acct { display: none; }
+@media (max-width: 900px) {
+  #view-shell .topbar { height: 52px; padding: 0 12px; gap: 8px; z-index: 30; }
+  #view-shell .tb-left { flex: 1 1 auto; gap: 10px; }
+  #view-shell .tb-title, #view-shell .tb-right { display: none; }
+  #view-shell .brand.sm { margin: 0 0 0 auto; }
+  .nav-toggle { display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px;
+    background: #fff; color: var(--ink); font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; max-width: 70vw; }
+  .nav-toggle #nav-cur { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .nav-toggle .nt-ico { font-size: 17px; line-height: 1; }
+  .nav-toggle .nt-caret { font-size: 11px; color: var(--muted); transition: transform .15s; }
+  body.nav-open .nav-toggle { background: var(--ink); color: #fff; border-color: var(--ink); }
+  body.nav-open .nav-toggle .nt-caret { transform: rotate(180deg); color: #fff; }
+  .admin-grid { grid-template-columns: 1fr; }
+  .side { display: none !important; }
+  body.nav-open .side { display: flex !important; flex-direction: column; position: fixed; top: 52px; left: 0; right: 0; z-index: 25;
+    max-height: calc(100vh - 52px); overflow-y: auto; padding: 8px 10px 12px; border: 0; border-bottom: 1px solid var(--line);
+    box-shadow: 0 12px 28px rgba(0,0,0,.14); animation: navDrop .14s ease-out; }
+  body.nav-open #view-shell::after { content: ''; position: fixed; inset: 52px 0 0 0; background: rgba(0,0,0,.28); z-index: 20; }
+  .side a { padding: 12px 14px; font-size: 15px; }
+  .side-acct { display: block; margin-top: 8px; padding: 12px 14px 4px; border-top: 1px solid var(--line); }
+  .side-acct .actions { margin-top: 8px; gap: 8px; }
+  .side-ver { display: block; padding: 8px 14px 0; }
+  .panel { padding: 14px 12px 28px; }
+  .panel-head { flex-wrap: wrap; gap: 8px; }
+  .panel h1 { font-size: 24px; }
+  .g-foot { flex-wrap: wrap; gap: 8px; padding: 10px 12px; bottom: 6px; }
+  .g-foot .g-total { font-size: 15px; }
+  .g-foot .actions { flex: 1 1 auto; justify-content: flex-end; flex-wrap: nowrap; gap: 6px; }
+  .g-foot .btn { white-space: nowrap; padding: 8px 12px; }
+  .modal-box { width: calc(100vw - 20px); max-height: calc(100vh - 24px); }
+  .modal-foot { flex-wrap: wrap; }
+}
+@keyframes navDrop { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+@media (max-width: 700px) {
+  /* Số liệu tổng quan: 3 cột gọn */
+  .stats { grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 18px; }
+  .stat { padding: 10px 10px; }
+  .stat .k { font-size: 10px; letter-spacing: .02em; }
+  .stat .v { font-size: 20px; }
+  .stat .v small { font-size: 12px; }
+  /* Bảng dữ liệu → thẻ: mỗi dòng 1 thẻ, mỗi ô "nhãn: giá trị" */
+  .tbl-wrap.as-cards { border: 0; background: transparent; overflow: visible; }
+  table.cards, table.cards tbody { display: block; width: 100%; }
+  table.cards thead { display: none; }
+  table.cards tr { display: block; background: #fff; border: 1px solid var(--line); border-radius: var(--radius); padding: 6px 12px; margin-bottom: 10px; }
+  table.cards td { display: grid; grid-template-columns: 38% 1fr; gap: 8px; padding: 7px 0; border: 0; border-bottom: 1px dashed var(--soft); text-align: left; }
+  table.cards td:last-child { border-bottom: 0; }
+  table.cards td::before { content: attr(data-label); font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; padding-top: 2px; }
+  table.cards td[data-label=""] { grid-template-columns: 1fr; }
+  table.cards td[data-label=""]::before { display: none; }
+  table.cards td .actions { flex-wrap: wrap; justify-content: flex-start; }
+  table.cards td:first-child { font-weight: 600;   /* Bảng còn lại (thang điểm, phân loại mức độ, phân quyền): giữ dạng bảng, cuộn ngang */
+  .tbl-wrap:not(.as-cards), .tbl { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .tbl-wrap:not(.as-cards) table, .tbl table { min-width: 560px; }
+}
+}
+
+/* ---------- Xuất câu hỏi ra Word (v2.19) ---------- */
+.ex-quick { margin: 6px 0 8px; }
+.ex-list { max-height: 300px; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; padding: 4px 6px; background: #fff; }
+.ex-sec { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 10px 6px 4px; }
+.ex-q { display: flex !important; align-items: center; gap: 10px; padding: 7px 6px; border-radius: 8px; cursor: pointer; font-weight: 400 !important; margin: 0 !important; }
+.ex-q:hover { background: var(--soft); }
+.ex-q input { margin: 0; flex: none; width: 18px; height: 18px; }
+.ex-no { flex: none; width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--line); display: inline-flex; align-items: center; justify-content: center; font-size: 12px; }
+.ex-q input:checked + .ex-no { background: var(--ink); color: #fff; border-color: var(--ink); }
+.ex-t { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ex-m { flex: none; font-size: 12px; color: var(--muted); }
+@media (max-width: 700px) { .ex-list { max-height: 42vh; } .ex-m { display: none; } }
+#ex-sum { text-transform: none; letter-spacing: 0; font-weight: 500; }

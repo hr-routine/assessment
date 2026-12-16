@@ -67,7 +67,7 @@
   const fmt = iso => iso ? new Date(iso).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' }) : '—';
   const toLocalInput = iso => { if (!iso) return ''; const d = new Date(iso); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
   const fromLocalInput = v => v ? new Date(v).toISOString() : '';
-  const FE_VERSION = '2.17.0';
+  const FE_VERSION = '2.19.0';
   /** Số phút → "1 giờ 05 phút" / "42 phút". */
   const mins = m => { m = Math.max(0, Math.round(m)); return m < 60 ? m + ' phút' : Math.floor(m / 60) + ' giờ' + (m % 60 ? ' ' + String(m % 60).padStart(2, '0') + ' phút' : ''); };
   const REASON = { submit: 'tự bấm nộp', auto_timeout: 'hết giờ, hệ thống tự nộp', group_changed: 'đóng khi đổi nhóm', archived: 'đóng khi lưu trữ' };
@@ -117,6 +117,12 @@
     box.querySelectorAll('a').forEach(a => { a.target = '_blank'; a.rel = 'noopener noreferrer nofollow'; });
     return box.innerHTML;
   };
+  /** Tải 1 file script tự host (dùng cho thư viện lớn, chỉ khi cần). */
+  const loadScript = src => new Promise(res => { const sc = document.createElement('script'); sc.src = src; sc.onload = () => res(true); sc.onerror = () => res(false); document.head.appendChild(sc); });
+  /** Thư viện tạo Word (~1,2 MB) + module xuất đề: chỉ tải khi bấm xuất .docx. */
+  let docxLoading = null;
+  const loadDocx = () => (window.docx && window.RTExport) ? Promise.resolve(true) :
+    (docxLoading = docxLoading || Promise.all([loadScript('vendor/docx/docx.iife.js?v=9.8.1'), loadScript('admin-export.js?v=' + FE_VERSION)]).then(() => !!(window.docx && window.RTExport)));
   /** Thư viện đọc Excel (~0,9 MB) chỉ tải khi cần import file .xlsx. */
   let xlsxLoading = null;
   const loadXlsx = () => window.XLSX ? Promise.resolve() : (xlsxLoading = xlsxLoading || new Promise(res => {
@@ -225,6 +231,7 @@
   function afterAuth() {
     if (A.me.must_change_pw) { showView('changepw'); return; }
     $('#me-label').textContent = A.me.full_name + ' · ' + (A.me.role_label || ROLE_LABEL[A.me.role] || A.me.role);
+    if ($('#me-label-m')) $('#me-label-m').textContent = $('#me-label').textContent;
     $$('.side [data-nav]').forEach(el => el.classList.toggle('hidden', !pageAllowed(el.dataset.nav)));
     renderVersion();
     showView('shell');
@@ -274,11 +281,25 @@
 
   /* ------------------------------ router ------------------------------ */
   window.addEventListener('hashchange', () => { if (A.me && !A.me.must_change_pw) route(); });
+  /* Menu sổ xuống trên điện thoại (nút ☰ ở thanh trên). */
+  function navOpen(on) {
+    document.body.classList.toggle('nav-open', !!on);
+    const t = $('#nav-toggle'); if (t) { t.setAttribute('aria-expanded', on ? 'true' : 'false'); t.setAttribute('aria-label', on ? 'Đóng menu' : 'Mở menu'); }
+  }
+  if ($('#nav-toggle')) $('#nav-toggle').onclick = e => { e.stopPropagation(); navOpen(!document.body.classList.contains('nav-open')); };
+  document.addEventListener('click', e => {
+    if (e.target.closest('[data-changepw]')) { navOpen(false); $('#btn-changepw').click(); return; }
+    if (document.body.classList.contains('nav-open') && !e.target.closest('#side') && !e.target.closest('#nav-toggle')) navOpen(false);
+  });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.body.classList.contains('nav-open')) navOpen(false); });
+  $$('.side a').forEach(a => a.addEventListener('click', () => navOpen(false)));
   function route() {
     const parts = (location.hash.replace(/^#/, '') || 'dashboard').split('/').map(decodeURIComponent);
     let page = parts[0];
     if (!pageAllowed(page)) page = 'dashboard';
     $$('.side a').forEach(a => a.classList.toggle('active', a.dataset.nav === (page === 'grade' ? 'candidates' : page)));
+    const cur = $('.side a.active'); if ($('#nav-cur')) $('#nav-cur').textContent = page === 'grade' ? 'Chấm bài' : (cur ? cur.textContent : 'Tổng quan');
+    navOpen(false);
     const fn = { dashboard: viewDashboard, candidates: viewCandidates, groups: viewGroups, tests: viewTests,
       admins: viewAdmins, logs: viewLogs, settings: viewSettings, grade: () => viewGrade(parts[1], parts[2]) }[page] || viewDashboard;
     $('#panel').innerHTML = '<p class="muted">Đang tải…</p>';
@@ -379,8 +400,9 @@
 
   function table(headers, rows, rowClass) {
     if (!rows.length) return '<div class="tbl-wrap"><div class="empty">Chưa có dữ liệu.</div></div>';
-    return '<div class="tbl-wrap"><table class="data"><thead><tr>' + headers.map(h => '<th>' + h + '</th>').join('') + '</tr></thead><tbody>' +
-      rows.map((r, i) => '<tr' + (rowClass ? ' class="' + (rowClass(i) || '') + '"' : '') + '>' + r.map(c => '<td>' + c + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>';
+    const lbl = headers.map(h => String(h).replace(/<[^>]*>/g, '').trim());   // nhãn cho dạng thẻ trên điện thoại
+    return '<div class="tbl-wrap as-cards"><table class="data cards"><thead><tr>' + headers.map(h => '<th>' + h + '</th>').join('') + '</tr></thead><tbody>' +
+      rows.map((r, i) => '<tr' + (rowClass ? ' class="' + (rowClass(i) || '') + '"' : '') + '>' + r.map((c, j) => '<td data-label="' + esc(lbl[j] || '') + '"><div class="cv">' + c + '</div></td>').join('') + '</tr>').join('') + '</tbody></table></div>';
   }
 
   /* ------------------------------ candidates ------------------------------ */
@@ -622,6 +644,83 @@
     return p;
   }
 
+  /* ------------------------------ xuất câu hỏi ra Word ------------------------------ */
+  const stripHtml = h => new DOMParser().parseFromString(String(h || ''), 'text/html').body.textContent || '';   // tài liệu DOMParser không chạy script / không tải ảnh
+  const TYPE_SHORT = { mcq_single: 'TN', mcq_multi: 'TN nhiều', text: 'Tự luận', code: 'Code', file: 'File' };
+  /**
+   * Chọn 1 hay nhiều câu của 1 bộ đề → file .docx chỉ chứa ĐỀ (không đáp án / tiêu chí chấm),
+   * để gửi ứng viên làm bổ sung qua email. ctx: { test, questions, candidate?, preselect? }
+   */
+  function exportQuestions(ctx) {
+    const qs = ctx.questions.map((q, i) => Object.assign({}, q, { no: i + 1 }));
+    const pre = new Set(ctx.preselect && ctx.preselect.length ? ctx.preselect : []);
+    const c = ctx.candidate || {};
+    let lastSec = null;
+    const list = qs.map(q => {
+      const sec = q.section && q.section !== lastSec ? '<div class="ex-sec">' + esc(q.section) + '</div>' : ''; lastSec = q.section || lastSec;
+      return sec + '<label class="ex-q"><input type="checkbox" value="' + esc(q.question_id) + '"' + (pre.has(q.question_id) ? ' checked' : '') + '>' +
+        '<span class="ex-no">' + q.no + '</span><span class="ex-t">' + esc(q.title || q.question_id) + '</span>' +
+        '<span class="ex-m">' + (TYPE_SHORT[q.type] || q.type) + ' · ' + q.max_score + 'đ</span></label>';
+    }).join('');
+    const quick = '<div class="quick ex-quick"><button type="button" class="btn xs" data-ex="all">Tất cả</button><button type="button" class="btn xs" data-ex="open">Chỉ tự luận &amp; code</button>' +
+      (ctx.preselect ? '<button type="button" class="btn xs" data-ex="blank">Câu bỏ trống (' + ctx.preselect.length + ')</button>' : '') +
+      '<button type="button" class="btn xs" data-ex="none">Bỏ chọn</button></div>';
+    const html =
+      '<p class="help" style="margin-top:0">File Word chỉ chứa <b>đề</b>, không có đáp án hay tiêu chí chấm. Tạo ngay trên trình duyệt, không lưu lên hệ thống.</p>' +
+      '<div class="form-grid">' +
+      '<label>Họ tên ứng viên<input id="ex-name" value="' + esc(c.full_name || '') + '" placeholder="Để trống: ứng viên tự điền"></label>' +
+      '<label>Mã ứng viên<input id="ex-id" value="' + esc(c.candidate_id || '') + '" placeholder="VD: C0005"></label>' +
+      '<label>Thời gian nhận đề<input id="ex-issued" placeholder="VD: 09:00 17/12/2026"></label>' +
+      '<label>Hạn nộp bài<input id="ex-deadline" placeholder="VD: 17:00 18/12/2026"></label></div>' +
+      '<div class="form-sep">Chọn câu xuất <span class="sub" id="ex-sum"></span></div>' + quick +
+      '<div class="ex-list">' + list + '</div>' +
+      '<div class="form-sep">Hướng dẫn</div>' +
+      '<label>Hướng dẫn của đề <span class="sub">(lấy từ bài test, sửa được cho file này)</span><textarea id="ex-ins" rows="5">' + esc(ctx.test.instructions || '') + '</textarea></label>' +
+      '<label class="check"><input type="checkbox" id="ex-sup" checked> Thêm mục "Làm bổ sung qua email" (lý do, cách trả lời, cách đặt tên file)</label>' +
+      '<label>Ghi chú thêm cho ứng viên <span class="sub">(tuỳ chọn)</span><textarea id="ex-note" rows="2" placeholder="VD: Gửi lại vào email tuyendung@…"></textarea></label>';
+    const picked = () => $$('#modal-body .ex-q input:checked').map(i => i.value);
+    const sum = () => {
+      const ids = new Set(picked()), sel = qs.filter(q => ids.has(q.question_id));
+      $('#ex-sum').textContent = sel.length ? '· ' + sel.length + ' câu · ' + sel.reduce((s, q) => s + (Number(q.max_score) || 0), 0) + ' điểm' : '· chưa chọn câu nào';
+    };
+    const p = modal('Xuất câu hỏi ra Word · ' + ctx.test.test_name, html, [
+      { label: 'Huỷ', value: null },
+      { label: 'Xuất .docx', kind: 'primary', onClick: async () => {
+        const ids = new Set(picked());
+        if (!ids.size) { toast('Chọn ít nhất 1 câu', 'err'); return false; }
+        if (!(await loadDocx())) { toast('Không tải được thư viện tạo Word. Tải lại trang rồi thử lại.', 'err'); return false; }
+        const opts = {
+          brand: (A.brand || 'Routine'), testName: ctx.test.test_name, testId: ctx.test.test_id,
+          instructions: $('#ex-ins').value, supplementary: $('#ex-sup').checked, note: $('#ex-note').value,
+          candidate: { name: $('#ex-name').value.trim(), id: $('#ex-id').value.trim() },
+          issuedAt: $('#ex-issued').value.trim(), deadline: $('#ex-deadline').value.trim(),
+          // chỉ đưa phần ĐỀ sang bộ tạo file
+          questions: qs.filter(q => ids.has(q.question_id)).map(q => ({ no: q.no, question_id: q.question_id, section: q.section, type: q.type, language: q.language,
+            title: q.title, context: q.context, prompt: q.prompt, options: q.options || [], max_score: q.max_score, allow_attachment: q.allow_attachment }))
+        };
+        try {
+          const blob = await RTExport.exportDocx(window.docx, opts), name = RTExport.fileName(opts);
+          const url = URL.createObjectURL(blob), aEl = document.createElement('a');
+          aEl.href = url; aEl.download = name; document.body.appendChild(aEl); aEl.click(); aEl.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 4000);
+          toast('Đã xuất ' + name, 'ok');
+          call('adminLogExport', { test_id: opts.testId, candidate_id: opts.candidate.id, questions: opts.questions.map(q => q.no).join(',') });
+        } catch (e) { toast('Lỗi tạo file: ' + e.message, 'err'); return false; }
+      } }
+    ], 'wide');
+    $$('#modal-body .ex-q input').forEach(i => i.onchange = sum);
+    $$('#modal-body [data-ex]').forEach(b => b.onclick = () => {
+      const k = b.dataset.ex;
+      $$('#modal-body .ex-q input').forEach(i => {
+        const q = qs.find(x => x.question_id === i.value);
+        i.checked = k === 'all' || (k === 'open' && (q.type === 'text' || q.type === 'code' || q.type === 'file')) || (k === 'blank' && (ctx.preselect || []).indexOf(q.question_id) >= 0);
+      });
+      sum();
+    });
+    sum(); loadDocx();   // tải sẵn thư viện trong lúc người dùng chọn câu
+    return p;
+  }
+
   /* ------------------------------ tests & import ------------------------------ */
   async function viewTests() {
     const r = await call('adminListTests'); if (!r.ok) return;
@@ -630,11 +729,15 @@
         '<span class="mono">' + esc(t.test_id) + '</span>', esc(t.test_name) + '<div class="sub">Import ' + fmt(t.imported_at) + (t.upload_folder ? ' · 📁 thư mục riêng' : '') + '</div>',
         t.duration_min + ' phút', String(t.question_count), String(t.max_score), t.groups.map(esc).join(', ') || '<span class="sub">chưa gán</span>',
         t.in_progress + ' / ' + t.submitted, t.active ? pill('ACTIVE') : pill('DISABLED'),
-        '<div class="actions">' + (can('tests_view', 'tests_manage') ? '<button class="btn xs" data-preview="' + esc(t.test_id) + '">Xem đề</button>' : '') +
+        '<div class="actions">' + (can('tests_view', 'tests_manage') ? '<button class="btn xs" data-preview="' + esc(t.test_id) + '">Xem đề</button><button class="btn xs" data-export="' + esc(t.test_id) + '">Xuất .docx</button>' : '') +
         (can('tests_manage') ? '<button class="btn xs" data-tedit="' + esc(t.test_id) + '">Sửa</button><button class="btn xs" data-scale="' + esc(t.test_id) + '">Thang điểm</button>' : '') +
         (can('tests_manage') ? '<button class="btn xs" data-toggle="' + esc(t.test_id) + '|' + (t.active ? '0' : '1') + '">' + (t.active ? 'Tắt' : 'Bật') + '</button>' : '') + '</div>'])) +
       (can('tests_manage') ? importBlock() : '');
     $$('[data-preview]').forEach(b => b.onclick = () => previewTest(b.dataset.preview));
+    $$('[data-export]').forEach(b => b.onclick = async () => {
+      b.disabled = true; const x = await call('adminPreviewTest', { test_id: b.dataset.export }); b.disabled = false; if (!x.ok) return;
+      exportQuestions({ test: x.test, questions: x.questions });
+    });
     $$('[data-tedit]').forEach(b => b.onclick = () => editTest(r.tests.find(t => t.test_id === b.dataset.tedit)));
     $$('[data-scale]').forEach(b => b.onclick = () => editScale(r.tests.find(t => t.test_id === b.dataset.scale)));
     $$('[data-toggle]').forEach(b => b.onclick = async () => {
@@ -830,7 +933,7 @@
     const r = await call('adminGetAttempt', { candidate_id: cid, test_id: tid });
     if (!r.ok) { $('#panel').innerHTML = '<p>Không tải được bài làm. <a href="#candidates">Về danh sách ứng viên</a></p>'; return; }
     const a = r.attempt, canGrade = a.status === 'SUBMITTED' && can('grade');
-    $('#panel').innerHTML = '<div class="panel-head"><h1>Chấm bài</h1><a class="btn ghost sm" href="#candidates">← Ứng viên</a></div>' +
+    $('#panel').innerHTML = '<div class="panel-head"><h1>Chấm bài</h1><div class="actions"><button class="btn ghost sm" id="g-export" title="Xuất câu ra Word để gửi ứng viên làm bổ sung qua email">Xuất câu làm bổ sung</button><a class="btn ghost sm" href="#candidates">← Ứng viên</a></div></div>' +
       '<div class="g-head"><div><b style="font-size:17px">' + esc(r.candidate.full_name) + '</b> <span class="sub">' + esc(r.candidate.candidate_id) + ' · ' + esc(r.candidate.username) + '</span>' +
       '<div>' + esc(a.test_name) + ' · ' + pill(a.status) + (a.submit_reason === 'auto_timeout' ? ' <span class="pill warn">tự nộp khi hết giờ</span>' : '') + '</div></div>' +
       '<div class="small">' + timeBlock(a) + '<br>Rời màn hình <b>' + (a.tab_switch_count || 0) + '</b> lần' +
@@ -883,6 +986,11 @@
       if (dirty && !(await confirmBox('Có thay đổi chưa lưu', '<p>Bạn đang sửa điểm / nhận xét mà chưa lưu. AI chấm xong sẽ tải lại trang và <b>bỏ các thay đổi này</b>.</p><p class="sub">Bấm Huỷ rồi "Lưu nháp" trước nếu muốn giữ.</p>', 'Vẫn chạy AI'))) return;
       if (await aiGrade(cid, tid, $('#g-ai'), $('#g-ai-over').checked)) viewGrade(cid, tid);
     };
+    if ($('#g-export')) $('#g-export').onclick = () => exportQuestions({
+      test: { test_id: tid, test_name: a.test_name, duration_min: a.duration_min, instructions: a.instructions || '' },
+      questions: r.items, candidate: r.candidate,
+      preselect: r.items.filter(it => !String(it.type === 'text' ? stripHtml(it.answer) : it.answer || '').trim() && !(it.attachments || []).length).map(it => it.question_id)
+    });
     if ($('#g-imp')) $('#g-imp').onclick = async () => {
       const dirty = r.items.some((it, i) => String(it.manual_score == null ? '' : it.manual_score) !== $('[data-score="' + i + '"]').value ||
         String(it.grader_note || '') !== $('[data-note="' + i + '"]').value);
@@ -1136,6 +1244,7 @@
     try { localStorage.setItem('rt_brand', JSON.stringify(cfg)); } catch (e) {}
     $$('.brand').filter(el => !el.closest('#logo-box')).forEach(el => {
       el.classList.toggle('has-logo', !!cfg.logo);
+      A.brand = cfg.brand_name || A.brand;
       el.innerHTML = cfg.logo ? '<img class="brand-logo" alt="' + esc(cfg.brand_name) + '" src="' + esc(cfg.logo) + '">' : esc(cfg.brand_name || 'ROUTINE');
     });
   }

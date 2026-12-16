@@ -286,7 +286,11 @@
 
   function buildNav() {
     const nav = $('#qnav');
-    nav.innerHTML = '<div class="nav-progress"><div class="np-row"><span>Đã trả lời</span><b id="np-count"></b></div><div class="np-bar"><i id="np-fill"></i></div></div>';
+    nav.innerHTML = '<button type="button" class="qnav-toggle" id="qnav-toggle" aria-expanded="false" aria-controls="qnav">' +
+      '<span class="qt-ico" aria-hidden="true">☰</span><span>Câu <b id="qt-cur">1</b>/' + S.data.questions.length + '</span>' +
+      '<span class="qt-done">Đã trả lời <b id="qt-done">0</b></span><span class="qt-caret" aria-hidden="true">▾</span></button>' +
+      '<div class="nav-progress"><div class="np-row"><span>Đã trả lời</span><b id="np-count"></b></div><div class="np-bar"><i id="np-fill"></i></div></div>';
+    $('#qnav-toggle').onclick = () => qnavOpen(!nav.classList.contains('open'));
     let lastSection = null;
     S.data.questions.forEach((q, i) => {
       if (q.section && q.section !== lastSection) {
@@ -296,11 +300,18 @@
       const b = document.createElement('button');
       b.className = 'nav-item'; b.dataset.i = i;
       b.innerHTML = '<span class="n">' + (i + 1) + '</span><span class="t">' + esc(q.title || q.question_id) + '</span>';
-      b.onclick = () => goTo(i);
+      b.onclick = () => { goTo(i); qnavOpen(false); };
       nav.appendChild(b);
     });
     refreshNav();
   }
+
+  /* Điện thoại: danh sách câu thu gọn thành 1 thanh, bấm để sổ xuống lưới số câu. */
+  function qnavOpen(on) {
+    const nav = $('#qnav'), t = $('#qnav-toggle'); if (!nav || !t) return;
+    nav.classList.toggle('open', !!on); t.setAttribute('aria-expanded', on ? 'true' : 'false');
+  }
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') qnavOpen(false); });
 
   function isAnswered(q) {
     const a = S.answers[q.question_id] || {};
@@ -321,6 +332,7 @@
     });
     const total = S.data.questions.length, c = $('#np-count'), f = $('#np-fill');
     if (c) { c.textContent = done + ' / ' + total; f.style.width = (total ? Math.round(done * 100 / total) : 0) + '%'; }
+    if ($('#qt-cur')) { $('#qt-cur').textContent = S.current + 1; $('#qt-done').textContent = done + '/' + total; }
   }
 
   function goTo(i) {
