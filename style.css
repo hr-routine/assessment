@@ -43,7 +43,8 @@ input[type=checkbox], input[type=radio] { accent-color: var(--ink); width: 16px;
 .help { display: block; font-size: 12px; font-weight: 400; color: var(--muted); margin-top: 6px; line-height: 1.5; }
 .quick { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .quick .btn { padding: 4px 10px; font-size: 12px; font-weight: 500; border-radius: 999px; border-color: var(--line); background: #fff; }
-.quick .btn:hover, .quick .btn.on { border-color: var(--ink); background: var(--ink); color: #fff; }
+.quick .btn:hover { border-color: var(--ink); }
+.quick .btn.on, .quick .btn.on:hover { border-color: var(--ink); background: var(--ink); color: #fff; }
 .with-unit { position: relative; }
 .with-unit input { padding-right: 56px; }
 .with-unit .unit { position: absolute; right: 12px; bottom: 11px; font-size: 13px; color: var(--muted); font-weight: 400; pointer-events: none; }

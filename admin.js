@@ -67,7 +67,7 @@
   const fmt = iso => iso ? new Date(iso).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' }) : '—';
   const toLocalInput = iso => { if (!iso) return ''; const d = new Date(iso); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
   const fromLocalInput = v => v ? new Date(v).toISOString() : '';
-  const FE_VERSION = '2.19.0';
+  const FE_VERSION = '2.20.1';
   /** Số phút → "1 giờ 05 phút" / "42 phút". */
   const mins = m => { m = Math.max(0, Math.round(m)); return m < 60 ? m + ' phút' : Math.floor(m / 60) + ' giờ' + (m % 60 ? ' ' + String(m % 60).padStart(2, '0') + ' phút' : ''); };
   const REASON = { submit: 'tự bấm nộp', auto_timeout: 'hết giờ, hệ thống tự nộp', group_changed: 'đóng khi đổi nhóm', archived: 'đóng khi lưu trữ' };
@@ -301,7 +301,7 @@
     const cur = $('.side a.active'); if ($('#nav-cur')) $('#nav-cur').textContent = page === 'grade' ? 'Chấm bài' : (cur ? cur.textContent : 'Tổng quan');
     navOpen(false);
     const fn = { dashboard: viewDashboard, candidates: viewCandidates, groups: viewGroups, tests: viewTests,
-      admins: viewAdmins, logs: viewLogs, settings: viewSettings, grade: () => viewGrade(parts[1], parts[2]) }[page] || viewDashboard;
+      admins: viewAdmins, logs: viewLogs, settings: viewSettings, grade: () => viewGrade(parts[1], parts[2], parts[3] === 'file' ? parts[4] : '') }[page] || viewDashboard;
     $('#panel').innerHTML = '<p class="muted">Đang tải…</p>';
     fn();
   }
@@ -577,8 +577,10 @@
     const btns = [{ label: 'Đóng', value: null }];
     if (can('attempts_manage') && a.status !== 'NEW') btns.push({ label: 'Cho làm lại từ đầu', kind: 'ghost danger', value: 'reset' });
     if (can('attempts_manage') && a.status === 'IN_PROGRESS') btns.push({ label: 'Gia hạn', kind: 'ghost', value: 'extend' });
+    if (a.status === 'SUBMITTED' && can('grade')) btns.push({ label: 'Xuất kết quả .docx', kind: 'ghost', value: 'result' });
     if (a.status !== 'NEW') btns.push({ label: a.status === 'SUBMITTED' ? 'Xem & chấm bài' : 'Xem bài đang làm', kind: 'primary', value: 'grade' });
     const v = await modal('Lượt làm bài', info, btns, 'md');
+    if (v === 'result') { const r = await call('adminGetAttempt', { candidate_id: cid, test_id: tid }); if (r.ok) exportResult(r); return; }
     if (v === 'grade') location.hash = '#grade/' + encodeURIComponent(cid) + '/' + encodeURIComponent(tid);
     if (v === 'extend' && await extendAttempt(cid, tid)) refreshCandidates();
     if (v === 'reset' && await confirmBox('Cho làm lại từ đầu?', '<p>Toàn bộ câu trả lời, điểm và file đính kèm của lượt này sẽ bị xoá. Không hoàn tác được.</p>', 'Xoá & cho làm lại', true)) {
@@ -679,9 +681,25 @@
       '<label class="check"><input type="checkbox" id="ex-sup" checked> Thêm mục "Làm bổ sung qua email" (lý do, cách trả lời, cách đặt tên file)</label>' +
       '<label>Ghi chú thêm cho ứng viên <span class="sub">(tuỳ chọn)</span><textarea id="ex-note" rows="2" placeholder="VD: Gửi lại vào email tuyendung@…"></textarea></label>';
     const picked = () => $$('#modal-body .ex-q input:checked').map(i => i.value);
+    const isOpen = q => q.type === 'text' || q.type === 'code' || q.type === 'file';
+    const sameSet = (a, b) => a.size === b.size && [...a].every(x => b.has(x));
+    /** Cập nhật tổng + TRẠNG THÁI ĐANG CHỌN (bền, không phụ thuộc rê chuột): nút lọc khớp lựa chọn hiện tại và dòng câu đã tick. */
     const sum = () => {
       const ids = new Set(picked()), sel = qs.filter(q => ids.has(q.question_id));
       $('#ex-sum').textContent = sel.length ? '· ' + sel.length + ' câu · ' + sel.reduce((s, q) => s + (Number(q.max_score) || 0), 0) + ' điểm' : '· chưa chọn câu nào';
+      const match = {
+        all: ids.size === qs.length,
+        open: ids.size > 0 && sameSet(ids, new Set(qs.filter(isOpen).map(q => q.question_id))),
+        blank: ids.size > 0 && sameSet(ids, pre),
+        none: false
+      };
+      $$('#modal-body [data-ex]').forEach(b => { const on = !!match[b.dataset.ex]; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+      $$('#modal-body .ex-q').forEach(l => l.classList.toggle('on', l.querySelector('input').checked));
+    };
+    /** Đưa câu được chọn đầu tiên vào tầm nhìn của danh sách (không cuộn cả trang). */
+    const revealFirst = () => {
+      const box = $('#modal-body .ex-list'), first = $('#modal-body .ex-q.on');
+      if (box && first) box.scrollTop = Math.max(0, first.offsetTop - box.offsetTop - 40);
     };
     const p = modal('Xuất câu hỏi ra Word · ' + ctx.test.test_name, html, [
       { label: 'Huỷ', value: null },
@@ -713,12 +731,56 @@
       const k = b.dataset.ex;
       $$('#modal-body .ex-q input').forEach(i => {
         const q = qs.find(x => x.question_id === i.value);
-        i.checked = k === 'all' || (k === 'open' && (q.type === 'text' || q.type === 'code' || q.type === 'file')) || (k === 'blank' && (ctx.preselect || []).indexOf(q.question_id) >= 0);
+        i.checked = k === 'all' || (k === 'open' && isOpen(q)) || (k === 'blank' && pre.has(q.question_id));
       });
-      sum();
+      sum(); revealFirst();
     });
-    sum(); loadDocx();   // tải sẵn thư viện trong lúc người dùng chọn câu
+    sum(); revealFirst(); loadDocx();   // tải sẵn thư viện trong lúc người dùng chọn câu
     return p;
+  }
+
+  /**
+   * Báo cáo KẾT QUẢ 1 lượt làm bài ra Word (nội bộ): điểm tổng, theo phần/mức độ, nhận xét tổng, hành vi,
+   * bảng trắc nghiệm, bài làm + điểm + nhận xét từng câu tự luận/code. r = kết quả adminGetAttempt.
+   */
+  function exportResult(r) {
+    const a = r.attempt, c = r.candidate;
+    const chk = (id, label, on, hint) => '<label class="check"><input type="checkbox" id="' + id + '"' + (on ? ' checked' : '') + '> ' + label + (hint ? ' <span class="sub">' + hint + '</span>' : '') + '</label>';
+    const ungraded = r.items.filter(q => q.type !== 'mcq_single' && q.type !== 'mcq_multi' && (q.manual_score == null || q.manual_score === '')).length;
+    const html =
+      '<p class="help" style="margin-top:0">Báo cáo <b>nội bộ</b> (có đáp án và nhận xét chấm), dùng cho hội đồng phỏng vấn và lưu hồ sơ. <b>Không gửi cho ứng viên.</b></p>' +
+      '<div class="res-sum"><div><span class="k">Ứng viên</span><b>' + esc(c.full_name) + '</b> · ' + esc(c.candidate_id) + '</div>' +
+      '<div><span class="k">Tổng điểm</span><b>' + a.total_score + ' / ' + a.max_score + '</b> ' + (a.graded_at ? '<span class="pill submitted">Đã chấm xong</span>' : '<span class="pill warn">Đang chấm</span>') + '</div></div>' +
+      (ungraded ? '<p class="help warn-text">Còn ' + ungraded + ' câu tự luận/code chưa chấm: báo cáo sẽ ghi "chưa chấm" ở các câu này.</p>' : '') +
+      '<div class="form-sep">Nội dung đưa vào</div>' +
+      chk('rs-review', 'Nhận xét tổng (đề xuất, điểm mạnh, cần lưu ý)', true, a.ai_review ? '' : '(chưa có)') +
+      chk('rs-behavior', 'Hành vi làm bài (rời màn hình, thời gian vắng, dán, cố sao chép)', true) +
+      chk('rs-mcq', 'Bảng trắc nghiệm', true) +
+      chk('rs-key', 'Cột đáp án đúng của trắc nghiệm', true) +
+      chk('rs-prompt', 'Đề bài của câu tự luận/code', true) +
+      chk('rs-answers', 'Bài làm của ứng viên', true) +
+      chk('rs-rubric', 'Tiêu chí chấm & dấu hiệu trừ điểm', false, '(dài; dùng khi cần đối chiếu)');
+    return modal('Xuất kết quả ra Word · ' + a.test_name, html, [
+      { label: 'Huỷ', value: null },
+      { label: 'Xuất .docx', kind: 'primary', onClick: async () => {
+        if (!(await loadDocx())) { toast('Không tải được thư viện tạo Word. Tải lại trang rồi thử lại.', 'err'); return false; }
+        const o = {
+          brand: A.brand || 'Routine', test: { name: a.test_name, id: a.test_id },
+          candidate: { name: c.full_name, id: c.candidate_id, email: c.email }, attempt: a, review: a.ai_review, items: r.items,
+          opts: { review: $('#rs-review').checked, behavior: $('#rs-behavior').checked, scope: $('#rs-mcq').checked ? 'all' : 'open', key: $('#rs-key').checked,
+            prompt: $('#rs-prompt').checked, answers: $('#rs-answers').checked, rubric: $('#rs-rubric').checked },
+          exportedBy: A.me.username, exportedAt: new Date().toISOString(),
+          adminUrl: location.origin + location.pathname
+        };
+        try {
+          const blob = await RTExport.exportResult(window.docx, o), name = RTExport.resultFileName(o);
+          const url = URL.createObjectURL(blob), el = document.createElement('a');
+          el.href = url; el.download = name; document.body.appendChild(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000);
+          toast('Đã xuất ' + name, 'ok');
+          call('adminLogExport', { kind: 'result', test_id: a.test_id, candidate_id: c.candidate_id });
+        } catch (e) { toast('Lỗi tạo file: ' + e.message, 'err'); return false; }
+      } }
+    ], 'md');
   }
 
   /* ------------------------------ tests & import ------------------------------ */
@@ -929,11 +991,11 @@
   }
 
   /* ------------------------------ grading ------------------------------ */
-  async function viewGrade(cid, tid) {
+  async function viewGrade(cid, tid, autoFile) {
     const r = await call('adminGetAttempt', { candidate_id: cid, test_id: tid });
     if (!r.ok) { $('#panel').innerHTML = '<p>Không tải được bài làm. <a href="#candidates">Về danh sách ứng viên</a></p>'; return; }
     const a = r.attempt, canGrade = a.status === 'SUBMITTED' && can('grade');
-    $('#panel').innerHTML = '<div class="panel-head"><h1>Chấm bài</h1><div class="actions"><button class="btn ghost sm" id="g-export" title="Xuất câu ra Word để gửi ứng viên làm bổ sung qua email">Xuất câu làm bổ sung</button><a class="btn ghost sm" href="#candidates">← Ứng viên</a></div></div>' +
+    $('#panel').innerHTML = '<div class="panel-head"><h1>Chấm bài</h1><div class="actions"><button class="btn ghost sm" id="g-result" title="Báo cáo kết quả nội bộ: điểm, bài làm, nhận xét">Xuất kết quả .docx</button><button class="btn ghost sm" id="g-export" title="Xuất câu ra Word để gửi ứng viên làm bổ sung qua email">Xuất câu làm bổ sung</button><a class="btn ghost sm" href="#candidates">← Ứng viên</a></div></div>' +
       '<div class="g-head"><div><b style="font-size:17px">' + esc(r.candidate.full_name) + '</b> <span class="sub">' + esc(r.candidate.candidate_id) + ' · ' + esc(r.candidate.username) + '</span>' +
       '<div>' + esc(a.test_name) + ' · ' + pill(a.status) + (a.submit_reason === 'auto_timeout' ? ' <span class="pill warn">tự nộp khi hết giờ</span>' : '') + '</div></div>' +
       '<div class="small">' + timeBlock(a) + '<br>Rời màn hình <b>' + (a.tab_switch_count || 0) + '</b> lần' +
@@ -986,6 +1048,12 @@
       if (dirty && !(await confirmBox('Có thay đổi chưa lưu', '<p>Bạn đang sửa điểm / nhận xét mà chưa lưu. AI chấm xong sẽ tải lại trang và <b>bỏ các thay đổi này</b>.</p><p class="sub">Bấm Huỷ rồi "Lưu nháp" trước nếu muốn giữ.</p>', 'Vẫn chạy AI'))) return;
       if (await aiGrade(cid, tid, $('#g-ai'), $('#g-ai-over').checked)) viewGrade(cid, tid);
     };
+    if ($('#g-result')) $('#g-result').onclick = async () => {
+      const dirty = r.items.some((it, i) => $('[data-score="' + i + '"]') && (String(it.manual_score == null ? '' : it.manual_score) !== $('[data-score="' + i + '"]').value ||
+        String(it.grader_note || '') !== $('[data-note="' + i + '"]').value));
+      if (dirty && !(await confirmBox('Có thay đổi chưa lưu', '<p>Báo cáo dùng <b>điểm và nhận xét đã lưu</b>. Bấm <b>Lưu nháp</b> trước nếu muốn đưa thay đổi đang sửa vào báo cáo.</p>', 'Vẫn xuất'))) return;
+      exportResult(r);
+    };
     if ($('#g-export')) $('#g-export').onclick = () => exportQuestions({
       test: { test_id: tid, test_name: a.test_name, duration_min: a.duration_min, instructions: a.instructions || '' },
       questions: r.items, candidate: r.candidate,
@@ -1010,6 +1078,12 @@
     };
     $$('[data-score]').forEach(el => el.addEventListener('input', refresh)); refresh();
     $$('[data-file]').forEach(b => b.onclick = () => downloadFile(b.dataset.file, b.dataset.name));
+    // Link "Tải qua webapp" trong báo cáo Word: #grade/<mã>/<đề>/file/<id> → tự tải đúng file của bài này
+    if (autoFile) {
+      const f = r.items.reduce((acc, it) => acc || (it.attachments || []).find(x => x.id === autoFile), null);
+      history.replaceState(null, '', '#grade/' + encodeURIComponent(cid) + '/' + encodeURIComponent(tid));
+      if (f) downloadFile(f.id, f.name); else toast('Không tìm thấy file này trong bài làm', 'err');
+    }
 
     const save = async final => {
       for (const [i, it] of r.items.entries()) {

@@ -288,3 +288,26 @@ Trình soạn thảo (Quill, CodeMirror, ~200 KB) tải ngầm sau khi form đă
 - File chỉ chứa **đề**: bối cảnh, yêu cầu, phương án trắc nghiệm, điểm tối đa và khung "Bài làm" dưới mỗi câu. Không có đáp án, tiêu chí chấm hay dấu hiệu trừ điểm.
 - File được tạo trên trình duyệt, không lưu lên Drive; Nhật ký ghi `questions_exported` (ai xuất, đề nào, cho ai, câu nào).
 - Thư viện `vendor/docx/docx.iife.js` (docx 9.8.1, MIT, ~1,2 MB) và `admin-export.js` chỉ tải khi mở hộp xuất.
+
+## v2.19.1 – Sửa lỗi Ctrl/⌘+S trong ô trả lời
+- Trước: ô code ghi "Ctrl/⌘+S để lưu" nhưng bộ chống sao chép lại chặn phím này. Ứng viên thấy cảnh báo "Không được sao chép", nhật ký ghi `copy_blocked: save …`, và phím tắt không lưu (bài vẫn tự lưu sau vài giây).
+- Sau: Ctrl/⌘+S trong ô trả lời lưu ngay câu đang làm và không bị ghi nhận. Bấm ngoài ô trả lời (lưu cả trang đề về máy) vẫn bị chặn và ghi nhận.
+- Các bản ghi `copy_blocked … save` có từ trước v2.19.1 là báo nhầm, không phải hành vi gian lận.
+
+## v2.19.2 – Trạng thái đang chọn luôn hiển thị
+- Hộp "Xuất câu hỏi ra Word": nút lọc khớp với lựa chọn hiện tại (Tất cả / Chỉ tự luận & code / Câu bỏ trống) **giữ nền đen** kể cả khi rê chuột đi chỗ khác. Dòng câu đã tick được tô nền, và danh sách tự cuộn tới câu đầu tiên được chọn.
+- Áp dụng cho mọi nhóm nút chọn nhanh (cả nút thời lượng 30/45/60 phút): rê chuột chỉ đậm viền, đang chọn mới có nền đen.
+
+## Xuất kết quả bài test ra Word (v2.20)
+- **Chấm bài → "Xuất kết quả .docx"**, hoặc **Ứng viên → popup Lượt làm bài → "Xuất kết quả .docx"** (chỉ hiện với bài đã nộp và tài khoản có quyền chấm).
+- Báo cáo **nội bộ**: có dòng "NỘI BỘ – KHÔNG GỬI ỨNG VIÊN" ở đầu trang và đầu mỗi trang.
+  1. Thông tin chung: ứng viên, thời gian bắt đầu/hạn/nộp, thời gian làm, điểm trắc nghiệm, điểm tự luận, trạng thái chấm.
+  2. Điểm theo phần và theo mức độ (Cơ bản / Nâng cao / Chuyên sâu); dấu * ở phần còn câu chưa chấm.
+  3. Nhận xét tổng: đề xuất, tóm tắt, điểm mạnh, cần lưu ý.
+  4. Hành vi làm bài: rời màn hình, tổng thời gian vắng (% thời gian làm), lần vắng lâu nhất, số lần dán, cố sao chép.
+  5. Bảng trắc nghiệm: đã chọn, đáp án đúng, ✓/✗, điểm.
+  6. Tự luận & code: đề, bài làm (code giữ định dạng), file đính kèm, điểm và nhận xét người chấm, tiêu chí chấm (tuỳ chọn).
+- Tuỳ chọn: bật/tắt nhận xét tổng, hành vi, bảng trắc nghiệm, cột đáp án, đề bài, bài làm, tiêu chí chấm (mặc định tắt).
+- Báo cáo dùng điểm **đã lưu**. Nếu đang sửa điểm mà chưa lưu, hệ thống nhắc bấm Lưu nháp trước.
+- Nhật ký ghi `result_exported`. Tên file: `KetQua_<Mã>_<Tên>_<Đề>.docx`.
+- (v2.20.1) Mỗi file đính kèm trong báo cáo có 2 link: **Tải qua webapp** (`admin.html#grade/<mã>/<đề>/file/<id>`: đăng nhập là tự tải; máy chủ kiểm tra quyền chấm và file phải thuộc bài nộp) và **Mở trên Drive** (cần quyền xem thư mục lưu bài nộp).

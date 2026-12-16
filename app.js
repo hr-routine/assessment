@@ -677,6 +677,10 @@
     if (!inExam() || !(e.ctrlKey || e.metaKey)) return;
     const k = String(e.key || '').toLowerCase();
     if (k === 'p') { e.preventDefault(); e.stopPropagation(); guardHit('print'); }
+    else if (k === 's' && inAnswer(e.target)) {
+      // Ctrl/⌘+S trong ô trả lời = lưu ngay (đúng như gợi ý trên ô code), KHÔNG tính là cố sao chép đề
+      e.preventDefault(); const q = S.data && S.data.questions && S.data.questions[S.current]; if (q) flush(q.question_id);
+    }
     else if (k === 's' || k === 'u') { e.preventDefault(); guardHit(k === 's' ? 'save' : 'source'); }
     else if ((k === 'a' || k === 'c' || k === 'x') && !inAnswer(e.target)) { e.preventDefault(); if (k !== 'a') guardHit(k === 'c' ? 'copy' : 'cut'); }
   }, true);
